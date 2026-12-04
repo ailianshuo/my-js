@@ -1,0 +1,4152 @@
+From 9393091a1d4f7cf07eb7dfc3578e994667360ed2 Mon Sep 17 00:00:00 2001
+From: Jackson <gzwjq@foxmail.com>
+Date: Thu, 3 Dec 2026 21:03:16 +0800
+Subject: [PATCH] =?UTF-8?q?Rust=20host/ipc=20=E5=A2=9E=E5=8A=A0=20macOS=20?=
+ =?UTF-8?q?=E5=B9=B3=E5=8F=B0=E6=94=AF=E6=8C=81=EF=BC=9B=E5=AE=8C=E5=96=84?=
+ =?UTF-8?q?=20iOS=20=E5=88=86=E4=BA=AB=E6=89=A9=E5=B1=95=E9=85=8D=E7=BD=AE?=
+ =?UTF-8?q?=E3=80=81=E6=A1=8C=E9=9D=A2=E7=AB=AF=20macOS=20=E5=B7=A5?=
+ =?UTF-8?q?=E7=A8=8B=E4=B8=8E=E6=89=93=E5=8C=85=E8=84=9A=E6=9C=AC?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .gitignore                                    |  66 +-
+ Cargo.lock                                    |   2 +
+ apps/desktop/README.md                        | 129 +--
+ apps/desktop/build-macos.sh                   |  39 +
+ apps/desktop/lib/desktop_service.dart         | 609 ++++++------
+ .../flutter/generated_plugin_registrant.cc    |   4 +
+ .../linux/flutter/generated_plugins.cmake     |   1 +
+ .../Flutter/GeneratedPluginRegistrant.swift   |   2 +
+ .../macos/Runner.xcodeproj/project.pbxproj    |  28 +-
+ .../xcshareddata/xcschemes/Runner.xcscheme    | 216 +++--
+ .../macos/Runner/DebugProfile.entitlements    |  28 +-
+ .../desktop/macos/Runner/Release.entitlements |  22 +-
+ apps/desktop/pubspec.lock                     | 306 +++---
+ .../flutter/generated_plugin_registrant.cc    |   3 +
+ .../windows/flutter/generated_plugins.cmake   |   1 +
+ apps/ios/README.md                            | 234 ++---
+ apps/ios/ShareExtension/Info.plist            |  49 +
+ .../ShareExtension.entitlements               |  10 +
+ apps/ios/Shared/SharedInbox.swift             |  68 +-
+ apps/ios/SwiftTransfer/Info.plist             |  87 ++
+ .../SwiftTransfer/SwiftTransfer.entitlements  |   6 +
+ apps/ios/build-device.sh                      |  63 ++
+ apps/ios/build-mac.sh                         |   6 +-
+ apps/ios/project.yml                          |  42 +-
+ crates/cli/src/main.rs                        | 882 +++++++++---------
+ crates/host/Cargo.toml                        |  59 +-
+ crates/host/src/lib.rs                        |  30 +-
+ crates/host/src/macos_identity.rs             |  61 ++
+ crates/host/src/service.rs                    | 298 +++---
+ crates/ipc/Cargo.toml                         |  49 +-
+ crates/ipc/src/lib.rs                         | 154 +--
+ crates/ipc/src/macos.rs                       |  95 ++
+ scripts/build-android-host.ps1                |  82 ++
+ 33 files changed, 2158 insertions(+), 1573 deletions(-)
+ create mode 100644 apps/desktop/build-macos.sh
+ create mode 100644 apps/ios/ShareExtension/Info.plist
+ create mode 100644 apps/ios/ShareExtension/ShareExtension.entitlements
+ create mode 100644 apps/ios/SwiftTransfer/Info.plist
+ create mode 100644 apps/ios/SwiftTransfer/SwiftTransfer.entitlements
+ create mode 100644 apps/ios/build-device.sh
+ create mode 100644 crates/host/src/macos_identity.rs
+ create mode 100644 crates/ipc/src/macos.rs
+ create mode 100644 scripts/build-android-host.ps1
+
+diff --git a/.gitignore b/.gitignore
+index ad91d45..d19e8d3 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,27 +1,39 @@
+-/target/
+-/.build/
+-/.local/
+-**/.gradle/
+-**/.dart_tool/
+-**/.flutter-plugins-dependencies
+-**/build/
+-**/local.properties
+-**/key.properties
+-*.jks
+-*.keystore
+-*.pfx
+-*.p12
+-*.log
+-*.zip
+-.idea/
+-**/.kotlin/
+-/apps/android/app/src/generated/
+-/apps/android/app/src/main/jniLibs/
+-/Docs/测试记录.md
+-/Docs/测试记录/
+-/Docs/test-runs/
+-/builder/build.cfg
+-*-workspace
+-*.patch
+-__pycache__/
+-*.pyc
+\ No newline at end of file
++/target/
++/.build/
++/.local/
++**/.gradle/
++**/.dart_tool/
++**/.flutter-plugins-dependencies
++**/build/
++**/local.properties
++**/key.properties
++*.jks
++*.keystore
++*.pfx
++*.p12
++*.log
++*.zip
++.idea/
++**/.kotlin/
++/apps/android/app/src/generated/
++/apps/android/app/src/main/jniLibs/
++/Docs/测试记录.md
++/Docs/测试记录/
++/Docs/test-runs/
++/builder/build.cfg
++*-workspace
++*.patch
++__pycache__/
++*.pyc
++
++# Mobile build artifacts
++*.apk
++*.aab
++*.ipa
++*.xcarchive/
++
++# macOS
++.DS_Store
++
++# Misplaced nested build output (generated bindings, cargo and simulator artifacts)
++/apps/apps/
+\ No newline at end of file
+diff --git a/Cargo.lock b/Cargo.lock
+index 41904c2..8c7d01b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1405,6 +1405,7 @@ name = "swifttransfer-host"
+ version = "0.1.0"
+ dependencies = [
+  "cap-std",
++ "libc",
+  "mdns-sd",
+  "rustix",
+  "serde",
+@@ -1434,6 +1435,7 @@ name = "swifttransfer-ipc"
+ version = "0.1.0"
+ dependencies = [
+  "hex",
++ "libc",
+  "rustix",
+  "serde",
+  "serde_json",
+diff --git a/apps/desktop/README.md b/apps/desktop/README.md
+index 63f61e4..3ed8ad0 100644
+--- a/apps/desktop/README.md
++++ b/apps/desktop/README.md
+@@ -1,61 +1,68 @@
+-# SwiftTransfer desktop
+-
+-<!-- 2026-12-02: Document the current-transfer section and its CLI requirement. -->
+-<!-- 2026-12-02: Document desktop drag and drop and pending verification. -->
+-<!-- 2026-12-01: Describe the desktop settings page and pending visual verification. -->
+-<!-- 2026-12-01: Record the verified Linux UI send flow and remaining boundaries. -->
+-<!-- 2026-12-01: Document combined transfers and directory selection. -->
+-<!-- 2026-12-01: Remove desktop QR scanning. -->
+-<!-- 2026-12-01: Document locally rendered invitation QR codes. -->
+-<!-- 2026-12-01: Document Windows and Linux native file selection. -->
+-<!-- 2026-12-01: Document Linux native file selection and history controls. -->
+-<!-- 2026-12-01: Document invitation support and the required matching CLI version. -->
+-<!-- 2026-11-30: Document the newly connected CLI operations and remaining gaps. -->
+-<!-- 2026-11-30: Describe the shared desktop architecture and current boundaries. -->
+-
+-The Flutter project has Windows, Linux and macOS platform runners. The Dart
+-interface and models are shared. `TransferService` defines the UI-facing
+-contract; `DesktopService` currently implements it using the existing Rust
+-CLI and its authenticated local IPC. Platform-specific executable naming is
+-limited to that adapter. The CLI must be installed beside the Flutter
+-executable, and the separately started service must use its default data
+-directory.
+-
+-Windows and Linux have existing desktop host and IPC implementations. A Linux
+-Flutter send through manual file paths was verified with an isolated Linux
+-receiver, including mixed text and files and matching file hashes. Native
+-choosers, other Flutter interactions, and Windows integration still require
+-end-to-end verification. macOS currently has no desktop
+-host, secure local IPC, or identity-store integration in this repository; the
+-adapter explicitly reports that the service is unavailable on macOS. The
+-macOS runner alone does not provide transfer support. Its sandbox, signing,
+-service lifecycle and packaging also need a platform-specific design before
+-release.
+-
+-The UI queries devices, history, up to three current transfers, pending requests
+-and settings periodically. The home page shows current transfers independently
+-of history filters; the history page provides access to all records.
+-The settings view groups the service's supported device, receive and storage
+-options on a dedicated page; its port is informational because changing it
+-requires restarting the service.
+-It supports discovery refresh, manual connection, combined text, file and
+-directory submission, request approval or rejection, task- and file-level
+-controls, history pages filtered by direction and device, trust removal, invitations, and the settings
+-exposed by the CLI. Linux and Windows offer native file and directory choosers
+-for sending and receive destinations. The transfer draft also accepts local
+-paths dropped into its file selection area; desktop drag and drop has not yet
+-been verified end to end.
+-Manual path entry remains available on other platforms. Clearing history also removes all
+-trusted devices and requires explicit confirmation. The CLI
+-must run as a separate service, and must support `accept-invitation --stdin` and
+-`active-tasks`.
+-Invitations are sensitive, single-use credentials; sharing through the system
+-clipboard can expose them to other local applications. Desktop QR scanning is
+-not included; invitation links can still be entered manually. Native file
+-selection on macOS and the remaining prototype pages and
+-interactions are not implemented. Online feedback is unavailable until a
+-feedback endpoint and its authentication and upload contract are provided. The
+-interface is not yet visually equivalent to the prototype.
+-
+-Do not treat a submitted send request as a completed transfer. Service errors
+-are surfaced to the user rather than replaced with prototype data.
++# SwiftTransfer desktop
++
++<!-- 2026-12-02: Document the current-transfer section and its CLI requirement. -->
++<!-- 2026-12-02: Document desktop drag and drop and pending verification. -->
++<!-- 2026-12-01: Describe the desktop settings page and pending visual verification. -->
++<!-- 2026-12-01: Record the verified Linux UI send flow and remaining boundaries. -->
++<!-- 2026-12-01: Document combined transfers and directory selection. -->
++<!-- 2026-12-01: Remove desktop QR scanning. -->
++<!-- 2026-12-01: Document locally rendered invitation QR codes. -->
++<!-- 2026-12-01: Document Windows and Linux native file selection. -->
++<!-- 2026-12-01: Document Linux native file selection and history controls. -->
++<!-- 2026-12-01: Document invitation support and the required matching CLI version. -->
++<!-- 2026-11-30: Document the newly connected CLI operations and remaining gaps. -->
++<!-- 2026-11-30: Describe the shared desktop architecture and current boundaries. -->
++
++The Flutter project has Windows, Linux and macOS platform runners. The Dart
++interface and models are shared. `TransferService` defines the UI-facing
++contract; `DesktopService` currently implements it using the existing Rust
++CLI and its authenticated local IPC. Platform-specific executable naming is
++limited to that adapter. On Windows and Linux the CLI sits beside the Flutter
++executable; on macOS it is bundled under `Contents/Resources`. The separately
++started service uses its default data directory.
++
++Windows and Linux have existing desktop host and IPC implementations. A Linux
++Flutter send through manual file paths was verified with an isolated Linux
++receiver, including mixed text and files and matching file hashes. Native
++choosers, other Flutter interactions, and Windows integration still require
++end-to-end verification.
++
++macOS now shares the Rust host service, a file-socket local IPC with peer uid
++verification, and a private-file identity store. The release CLI is bundled
++into `Contents/Resources` by `apps/desktop/build-macos.sh`; the adapter resolves
++it there and starts a detached `serve` on first use, reusing the Windows/Linux
++independent-service model. A local arm64 build was verified end to end: the app
++launches the bundled service, status and device queries return over IPC, and the
++identity file and socket land in `~/Library/Application Support/SwiftTransfer`.
++Remaining before release: a universal (x86_64+arm64) CLI slice, the macOS
++native file/directory chooser (NSOpenPanel), and a review of sandbox
++entitlements, ad-hoc/final signing, and detached-service cleanup under a signed
++package.
++
++The UI queries devices, history, up to three current transfers, pending requests
++and settings periodically. The home page shows current transfers independently
++of history filters; the history page provides access to all records.
++The settings view groups the service's supported device, receive and storage
++options on a dedicated page; its port is informational because changing it
++requires restarting the service.
++It supports discovery refresh, manual connection, combined text, file and
++directory submission, request approval or rejection, task- and file-level
++controls, history pages filtered by direction and device, trust removal, invitations, and the settings
++exposed by the CLI. Linux and Windows offer native file and directory choosers
++for sending and receive destinations. The transfer draft also accepts local
++paths dropped into its file selection area; desktop drag and drop has not yet
++been verified end to end.
++Manual path entry remains available on other platforms. Clearing history also removes all
++trusted devices and requires explicit confirmation. The CLI
++must run as a separate service, and must support `accept-invitation --stdin` and
++`active-tasks`.
++Invitations are sensitive, single-use credentials; sharing through the system
++clipboard can expose them to other local applications. Desktop QR scanning is
++not included; invitation links can still be entered manually. Native file
++selection on macOS and the remaining prototype pages and
++interactions are not implemented. Online feedback is unavailable until a
++feedback endpoint and its authentication and upload contract are provided. The
++interface is not yet visually equivalent to the prototype.
++
++Do not treat a submitted send request as a completed transfer. Service errors
++are surfaced to the user rather than replaced with prototype data.
+diff --git a/apps/desktop/build-macos.sh b/apps/desktop/build-macos.sh
+new file mode 100644
+index 0000000..67cc44c
+--- /dev/null
++++ b/apps/desktop/build-macos.sh
+@@ -0,0 +1,39 @@
++#!/bin/bash
++# 2026-12-02: Build the macOS Flutter shell and bundle the local CLI inside the .app.
++set -euo pipefail
++cd "$(dirname "$0")/../.."
++
++if [[ "$(uname -s)" != Darwin ]]; then
++  echo "This entry requires macOS." >&2
++  exit 1
++fi
++
++for tool in cargo flutter; do
++  if ! command -v "$tool" >/dev/null 2>&1; then
++    echo "Missing tool: $tool. Ensure cargo and Flutter are on PATH." >&2
++    exit 1
++  fi
++done
++
++# 1. Build the release local CLI for the host Mac (arm64).
++cargo build --release -p swifttransfer-cli --target aarch64-apple-darwin
++
++# 2. Build the Flutter macOS application.
++( cd apps/desktop && flutter build macos --release )
++
++# 3. Place the CLI where the DesktopService adapter resolves it at runtime.
++APP="apps/desktop/build/macos/Build/Products/Release/SwiftTransfer.app"
++RESOURCES="$APP/Contents/Resources"
++if [[ ! -d "$RESOURCES" ]]; then
++  echo "Expected Resources directory not found: $RESOURCES" >&2
++  exit 1
++fi
++install -m 755 target/aarch64-apple-darwin/release/swifttransfer "$RESOURCES/swifttransfer"
++
++# Re-sign adhoc: the CLI is added after Flutter's own signing, so the app
++# seal must be refreshed to cover the bundled executable.
++codesign --force --sign - "$RESOURCES/swifttransfer"
++codesign --force --sign - "$APP"
++
++echo "Bundled CLI: $RESOURCES/swifttransfer"
++echo "App: $APP"
+diff --git a/apps/desktop/lib/desktop_service.dart b/apps/desktop/lib/desktop_service.dart
+index 854203f..4489d7e 100644
+--- a/apps/desktop/lib/desktop_service.dart
++++ b/apps/desktop/lib/desktop_service.dart
+@@ -1,297 +1,312 @@
+-// 2026-12-02: Load current transfers independently of history filters.
+-// 2026-12-01: Decode local destination references for display.
+-// 2026-12-01: Filter transfer history by peer.
+-// 2026-12-01: Submit text and selected paths as one transfer.
+-// 2026-12-01: Add filtered history paging and trust management.
+-// 2026-12-01: Connect invitation operations and transfer details to the local service.
+-// 2026-11-30: Connect receive requests, task controls and settings to the CLI.
+-// 2026-11-30: Isolate desktop executable selection and service communication.
+-import 'dart:convert';
+-import 'dart:io';
+-
+-import 'transfer_service.dart';
+-
+-class DesktopService implements TransferService {
+-  DesktopService({String? executable}) : _executable = executable;
+-
+-  final String? _executable;
+-
+-  String get _executablePath {
+-    if (_executable != null) return _executable!;
+-    if (Platform.isMacOS) {
+-      throw const ServiceException('macOS 本地服务尚未接入，无法执行传输。');
+-    }
+-    if (!Platform.isWindows && !Platform.isLinux) {
+-      throw const ServiceException('当前系统不支持桌面本地服务。');
+-    }
+-    final name = Platform.isWindows ? 'swifttransfer.exe' : 'swifttransfer';
+-    return '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}$name';
+-  }
+-
+-  Future<Object?> _command(
+-    List<String> arguments,
+-    String expectedType, {
+-    String? input,
+-  }) async {
+-    final executable = _executablePath;
+-    try {
+-      final process = await Process.start(executable, arguments);
+-      final stdoutFuture = process.stdout.transform(utf8.decoder).join();
+-      final stderrFuture = process.stderr.transform(utf8.decoder).join();
+-      if (input != null) process.stdin.add(utf8.encode(input));
+-      await process.stdin.close();
+-      final exitCode = await process.exitCode;
+-      final stdout = await stdoutFuture;
+-      final stderr = await stderrFuture;
+-      if (exitCode != 0 && stdout.trim().isEmpty) {
+-        throw ServiceException(
+-          stderr.trim().isEmpty ? '本地服务命令失败（$exitCode）。' : stderr.trim(),
+-        );
+-      }
+-      final response = jsonDecode(stdout);
+-      if (response is Map<String, dynamic> && response['type'] == 'error') {
+-        final value = response['value'];
+-        if (value is Map<String, dynamic> && value['message'] is String) {
+-          throw ServiceException(value['message'] as String);
+-        }
+-        throw const ServiceException('本地服务返回了无法解析的错误。');
+-      }
+-      if (exitCode != 0) {
+-        throw ServiceException(
+-          stderr.trim().isEmpty ? '本地服务命令失败（$exitCode）。' : stderr.trim(),
+-        );
+-      }
+-      if (response is! Map<String, dynamic> ||
+-          response['type'] != expectedType) {
+-        throw const ServiceException('本地服务返回了不符合预期的数据。');
+-      }
+-      return response['value'];
+-    } on ProcessException catch (error) {
+-      throw ServiceException('无法启动本地服务客户端：${error.message}');
+-    } on FileSystemException catch (error) {
+-      throw ServiceException('本地服务通信失败：${error.message}');
+-    } on FormatException catch (error) {
+-      throw ServiceException('本地服务数据格式错误：${error.message}');
+-    }
+-  }
+-
+-  Map<String, dynamic> _object(Object? value) {
+-    if (value is! Map<String, dynamic>) {
+-      throw const ServiceException('本地服务返回的数据不是对象。');
+-    }
+-    return value;
+-  }
+-
+-  List<T> _list<T>(Object? value, T Function(Map<String, dynamic>) parse) {
+-    if (value is! List) {
+-      throw const ServiceException('本地服务返回的数据不是列表。');
+-    }
+-    return List<T>.unmodifiable(value.map((item) => parse(_object(item))));
+-  }
+-
+-  @override
+-  Future<DesktopSnapshot> snapshot({
+-    int historyOffset = 0,
+-    String? direction,
+-    String? peerId,
+-  }) async {
+-    final status = ServiceStatus.fromJson(
+-      _object(await _command(['status'], 'status')),
+-    );
+-    final devices = _list(
+-      await _command(['devices'], 'devices'),
+-      Device.fromJson,
+-    );
+-    final history = _list(
+-      await _command([
+-        'history',
+-        '--offset',
+-        '$historyOffset',
+-        '--limit',
+-        '50',
+-        if (direction != null) ...['--direction', direction],
+-        if (peerId != null) ...['--peer', peerId],
+-      ], 'history'),
+-      TransferRecord.fromJson,
+-    );
+-    final activeTasks = _list(
+-      await _command(['active-tasks'], 'history'),
+-      TransferRecord.fromJson,
+-    );
+-    final requests = _list(
+-      await _command(['requests'], 'requests'),
+-      ReceiveRequest.fromJson,
+-    );
+-    final settings = DesktopSettings.fromJson(
+-      _object(await _command(['settings'], 'settings')),
+-    );
+-    return DesktopSnapshot(
+-      status: status,
+-      devices: devices,
+-      history: history,
+-      activeTasks: activeTasks,
+-      requests: requests,
+-      settings: settings,
+-    );
+-  }
+-
+-  @override
+-  Future<void> refresh() async {
+-    await _command(['refresh'], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<void> connect(String address) async {
+-    await _command(['connect', address], 'started');
+-  }
+-
+-  @override
+-  Future<void> revokeTrust(String deviceId) async {
+-    await _command(['revoke-trust', deviceId], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<void> clearHistory() async {
+-    await _command(['clear-history', '--confirm'], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<Invitation> createInvitation() async {
+-    return Invitation.fromJson(
+-      _object(await _command(['invite'], 'invitation')),
+-    );
+-  }
+-
+-  @override
+-  Future<void> revokeInvitation(String id) async {
+-    await _command(['revoke-invitation', id], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<void> acceptInvitation(String link) async {
+-    await _command(['accept-invitation', '--stdin'], 'started', input: link);
+-  }
+-
+-  @override
+-  Future<void> send(String peerId, String text, List<String> paths) async {
+-    if (text.isEmpty && paths.isEmpty) {
+-      throw const ServiceException('请选择文件或输入文字。');
+-    }
+-    await _command(
+-      [
+-        'send',
+-        '--peer',
+-        peerId,
+-        if (text.isNotEmpty) '--text-stdin',
+-        if (paths.isNotEmpty) ...['--', ...paths],
+-      ],
+-      'started',
+-      input: text.isEmpty ? null : text,
+-    );
+-  }
+-
+-  @override
+-  Future<void> approve(
+-    String requestId, {
+-    String? directory,
+-    bool trust = false,
+-  }) async {
+-    await _command([
+-      'approve',
+-      requestId,
+-      if (directory != null && directory.isNotEmpty) ...[
+-        '--directory',
+-        directory,
+-      ],
+-      if (trust) '--trust',
+-    ], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<void> reject(String requestId) async {
+-    await _command(['reject', requestId], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<void> control(String action, String taskId) async {
+-    if (!const {'pause', 'resume', 'retry', 'cancel'}.contains(action)) {
+-      throw const ServiceException('Invalid transfer action.');
+-    }
+-    await _command([action, taskId], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<TransferDetails> task(String taskId) async {
+-    final value = _object(await _command(['task', taskId], 'task'));
+-    final destination = value['destination'];
+-    if (destination == null) return TransferDetails.fromJson(value);
+-    if (destination is! String) {
+-      throw const ServiceException('Invalid transfer destination.');
+-    }
+-    try {
+-      final reference = _object(jsonDecode(destination));
+-      final root = reference['root'];
+-      final components = reference['components'];
+-      if (root is! String ||
+-          root.isEmpty ||
+-          components is! List ||
+-          components.any((component) => component is! String)) {
+-        throw const ServiceException('Invalid transfer destination reference.');
+-      }
+-      final separator = Platform.pathSeparator;
+-      final suffix = components.cast<String>().join(separator);
+-      final path = suffix.isEmpty
+-          ? root
+-          : '${root.endsWith(separator) ? root : '$root$separator'}$suffix';
+-      return TransferDetails.fromJson({...value, 'destination': path});
+-    } on FormatException catch (error) {
+-      throw ServiceException('Invalid transfer destination: ${error.message}');
+-    }
+-  }
+-
+-  @override
+-  Future<List<TransferEntry>> entries(String taskId, int offset) async {
+-    return _list(
+-      await _command([
+-        'entries',
+-        taskId,
+-        '--offset',
+-        '$offset',
+-        '--limit',
+-        '50',
+-      ], 'entries'),
+-      TransferEntry.fromJson,
+-    );
+-  }
+-
+-  @override
+-  Future<void> controlEntry(
+-    String action,
+-    String taskId,
+-    String entryId,
+-  ) async {
+-    if (!const {'pause', 'resume', 'retry', 'cancel'}.contains(action)) {
+-      throw const ServiceException('Invalid transfer action.');
+-    }
+-    await _command([action, taskId, '--entry', entryId], 'acknowledged');
+-  }
+-
+-  @override
+-  Future<void> updateSettings({
+-    required String name,
+-    required String directory,
+-    required bool useDefaultDestination,
+-    required bool autoReceive,
+-  }) async {
+-    await _command([
+-      'set-settings',
+-      '--name',
+-      name,
+-      if (directory.isNotEmpty) ...['--receive-dir', directory],
+-      '--use-default-destination',
+-      '$useDefaultDestination',
+-      '--auto-receive',
+-      '$autoReceive',
+-    ], 'settings');
+-  }
+-}
++// 2026-12-02: Load current transfers independently of history filters.
++// 2026-12-01: Decode local destination references for display.
++// 2026-12-01: Filter transfer history by peer.
++// 2026-12-01: Submit text and selected paths as one transfer.
++// 2026-12-01: Add filtered history paging and trust management.
++// 2026-12-01: Connect invitation operations and transfer details to the local service.
++// 2026-11-30: Connect receive requests, task controls and settings to the CLI.
++// 2026-11-30: Isolate desktop executable selection and service communication.
++import 'dart:convert';
++import 'dart:io';
++
++import 'transfer_service.dart';
++
++class DesktopService implements TransferService {
++  DesktopService({String? executable}) : _executable = executable;
++
++  final String? _executable;
++  bool _serviceEnsured = false;
++
++  String get _executablePath {
++    if (_executable != null) return _executable;
++    if (Platform.isMacOS) {
++      final executable = File(Platform.resolvedExecutable);
++      // 打包后的 .app：Contents/Resources/swifttransfer。
++      final contents = executable.parent.parent.path;
++      final resources = File('$contents/Resources/swifttransfer');
++      if (resources.existsSync()) return resources.path;
++      // 开发态：回退到可执行文件同级目录。
++      return '${executable.parent.path}${Platform.pathSeparator}swifttransfer';
++    }
++    if (!Platform.isWindows && !Platform.isLinux) {
++      throw const ServiceException('当前系统不支持桌面本地服务。');
++    }
++    final name = Platform.isWindows ? 'swifttransfer.exe' : 'swifttransfer';
++    return '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}$name';
++  }
++
++  // 常驻服务独立于 UI 进程；尚未启动时后台拉起一次，App 退出不强制结束它。
++  void _ensureServiceStarted() {
++    if (_serviceEnsured) return;
++    _serviceEnsured = true;
++    Process.start(_executablePath, ['serve'], mode: ProcessStartMode.detached);
++  }
++
++  Future<Object?> _command(
++    List<String> arguments,
++    String expectedType, {
++    String? input,
++  }) async {
++    final executable = _executablePath;
++    _ensureServiceStarted();
++    try {
++      final process = await Process.start(executable, arguments);
++      final stdoutFuture = process.stdout.transform(utf8.decoder).join();
++      final stderrFuture = process.stderr.transform(utf8.decoder).join();
++      if (input != null) process.stdin.add(utf8.encode(input));
++      await process.stdin.close();
++      final exitCode = await process.exitCode;
++      final stdout = await stdoutFuture;
++      final stderr = await stderrFuture;
++      if (exitCode != 0 && stdout.trim().isEmpty) {
++        throw ServiceException(
++          stderr.trim().isEmpty ? '本地服务命令失败（$exitCode）。' : stderr.trim(),
++        );
++      }
++      final response = jsonDecode(stdout);
++      if (response is Map<String, dynamic> && response['type'] == 'error') {
++        final value = response['value'];
++        if (value is Map<String, dynamic> && value['message'] is String) {
++          throw ServiceException(value['message'] as String);
++        }
++        throw const ServiceException('本地服务返回了无法解析的错误。');
++      }
++      if (exitCode != 0) {
++        throw ServiceException(
++          stderr.trim().isEmpty ? '本地服务命令失败（$exitCode）。' : stderr.trim(),
++        );
++      }
++      if (response is! Map<String, dynamic> ||
++          response['type'] != expectedType) {
++        throw const ServiceException('本地服务返回了不符合预期的数据。');
++      }
++      return response['value'];
++    } on ProcessException catch (error) {
++      throw ServiceException('无法启动本地服务客户端：${error.message}');
++    } on FileSystemException catch (error) {
++      throw ServiceException('本地服务通信失败：${error.message}');
++    } on FormatException catch (error) {
++      throw ServiceException('本地服务数据格式错误：${error.message}');
++    }
++  }
++
++  Map<String, dynamic> _object(Object? value) {
++    if (value is! Map<String, dynamic>) {
++      throw const ServiceException('本地服务返回的数据不是对象。');
++    }
++    return value;
++  }
++
++  List<T> _list<T>(Object? value, T Function(Map<String, dynamic>) parse) {
++    if (value is! List) {
++      throw const ServiceException('本地服务返回的数据不是列表。');
++    }
++    return List<T>.unmodifiable(value.map((item) => parse(_object(item))));
++  }
++
++  @override
++  Future<DesktopSnapshot> snapshot({
++    int historyOffset = 0,
++    String? direction,
++    String? peerId,
++  }) async {
++    final status = ServiceStatus.fromJson(
++      _object(await _command(['status'], 'status')),
++    );
++    final devices = _list(
++      await _command(['devices'], 'devices'),
++      Device.fromJson,
++    );
++    final history = _list(
++      await _command([
++        'history',
++        '--offset',
++        '$historyOffset',
++        '--limit',
++        '50',
++        if (direction != null) ...['--direction', direction],
++        if (peerId != null) ...['--peer', peerId],
++      ], 'history'),
++      TransferRecord.fromJson,
++    );
++    final activeTasks = _list(
++      await _command(['active-tasks'], 'history'),
++      TransferRecord.fromJson,
++    );
++    final requests = _list(
++      await _command(['requests'], 'requests'),
++      ReceiveRequest.fromJson,
++    );
++    final settings = DesktopSettings.fromJson(
++      _object(await _command(['settings'], 'settings')),
++    );
++    return DesktopSnapshot(
++      status: status,
++      devices: devices,
++      history: history,
++      activeTasks: activeTasks,
++      requests: requests,
++      settings: settings,
++    );
++  }
++
++  @override
++  Future<void> refresh() async {
++    await _command(['refresh'], 'acknowledged');
++  }
++
++  @override
++  Future<void> connect(String address) async {
++    await _command(['connect', address], 'started');
++  }
++
++  @override
++  Future<void> revokeTrust(String deviceId) async {
++    await _command(['revoke-trust', deviceId], 'acknowledged');
++  }
++
++  @override
++  Future<void> clearHistory() async {
++    await _command(['clear-history', '--confirm'], 'acknowledged');
++  }
++
++  @override
++  Future<Invitation> createInvitation() async {
++    return Invitation.fromJson(
++      _object(await _command(['invite'], 'invitation')),
++    );
++  }
++
++  @override
++  Future<void> revokeInvitation(String id) async {
++    await _command(['revoke-invitation', id], 'acknowledged');
++  }
++
++  @override
++  Future<void> acceptInvitation(String link) async {
++    await _command(['accept-invitation', '--stdin'], 'started', input: link);
++  }
++
++  @override
++  Future<void> send(String peerId, String text, List<String> paths) async {
++    if (text.isEmpty && paths.isEmpty) {
++      throw const ServiceException('请选择文件或输入文字。');
++    }
++    await _command(
++      [
++        'send',
++        '--peer',
++        peerId,
++        if (text.isNotEmpty) '--text-stdin',
++        if (paths.isNotEmpty) ...['--', ...paths],
++      ],
++      'started',
++      input: text.isEmpty ? null : text,
++    );
++  }
++
++  @override
++  Future<void> approve(
++    String requestId, {
++    String? directory,
++    bool trust = false,
++  }) async {
++    await _command([
++      'approve',
++      requestId,
++      if (directory != null && directory.isNotEmpty) ...[
++        '--directory',
++        directory,
++      ],
++      if (trust) '--trust',
++    ], 'acknowledged');
++  }
++
++  @override
++  Future<void> reject(String requestId) async {
++    await _command(['reject', requestId], 'acknowledged');
++  }
++
++  @override
++  Future<void> control(String action, String taskId) async {
++    if (!const {'pause', 'resume', 'retry', 'cancel'}.contains(action)) {
++      throw const ServiceException('Invalid transfer action.');
++    }
++    await _command([action, taskId], 'acknowledged');
++  }
++
++  @override
++  Future<TransferDetails> task(String taskId) async {
++    final value = _object(await _command(['task', taskId], 'task'));
++    final destination = value['destination'];
++    if (destination == null) return TransferDetails.fromJson(value);
++    if (destination is! String) {
++      throw const ServiceException('Invalid transfer destination.');
++    }
++    try {
++      final reference = _object(jsonDecode(destination));
++      final root = reference['root'];
++      final components = reference['components'];
++      if (root is! String ||
++          root.isEmpty ||
++          components is! List ||
++          components.any((component) => component is! String)) {
++        throw const ServiceException('Invalid transfer destination reference.');
++      }
++      final separator = Platform.pathSeparator;
++      final suffix = components.cast<String>().join(separator);
++      final path = suffix.isEmpty
++          ? root
++          : '${root.endsWith(separator) ? root : '$root$separator'}$suffix';
++      return TransferDetails.fromJson({...value, 'destination': path});
++    } on FormatException catch (error) {
++      throw ServiceException('Invalid transfer destination: ${error.message}');
++    }
++  }
++
++  @override
++  Future<List<TransferEntry>> entries(String taskId, int offset) async {
++    return _list(
++      await _command([
++        'entries',
++        taskId,
++        '--offset',
++        '$offset',
++        '--limit',
++        '50',
++      ], 'entries'),
++      TransferEntry.fromJson,
++    );
++  }
++
++  @override
++  Future<void> controlEntry(
++    String action,
++    String taskId,
++    String entryId,
++  ) async {
++    if (!const {'pause', 'resume', 'retry', 'cancel'}.contains(action)) {
++      throw const ServiceException('Invalid transfer action.');
++    }
++    await _command([action, taskId, '--entry', entryId], 'acknowledged');
++  }
++
++  @override
++  Future<void> updateSettings({
++    required String name,
++    required String directory,
++    required bool useDefaultDestination,
++    required bool autoReceive,
++  }) async {
++    await _command([
++      'set-settings',
++      '--name',
++      name,
++      if (directory.isNotEmpty) ...['--receive-dir', directory],
++      '--use-default-destination',
++      '$useDefaultDestination',
++      '--auto-receive',
++      '$autoReceive',
++    ], 'settings');
++  }
++}
+diff --git a/apps/desktop/linux/flutter/generated_plugin_registrant.cc b/apps/desktop/linux/flutter/generated_plugin_registrant.cc
+index e71a16d..8fdc934 100644
+--- a/apps/desktop/linux/flutter/generated_plugin_registrant.cc
++++ b/apps/desktop/linux/flutter/generated_plugin_registrant.cc
+@@ -6,6 +6,10 @@
+ 
+ #include "generated_plugin_registrant.h"
+ 
++#include <desktop_drop/desktop_drop_plugin.h>
+ 
+ void fl_register_plugins(FlPluginRegistry* registry) {
++  g_autoptr(FlPluginRegistrar) desktop_drop_registrar =
++      fl_plugin_registry_get_registrar_for_plugin(registry, "DesktopDropPlugin");
++  desktop_drop_plugin_register_with_registrar(desktop_drop_registrar);
+ }
+diff --git a/apps/desktop/linux/flutter/generated_plugins.cmake b/apps/desktop/linux/flutter/generated_plugins.cmake
+index 2e1de87..721c8d7 100644
+--- a/apps/desktop/linux/flutter/generated_plugins.cmake
++++ b/apps/desktop/linux/flutter/generated_plugins.cmake
+@@ -3,6 +3,7 @@
+ #
+ 
+ list(APPEND FLUTTER_PLUGIN_LIST
++  desktop_drop
+ )
+ 
+ list(APPEND FLUTTER_FFI_PLUGIN_LIST
+diff --git a/apps/desktop/macos/Flutter/GeneratedPluginRegistrant.swift b/apps/desktop/macos/Flutter/GeneratedPluginRegistrant.swift
+index cccf817..9c49a5a 100644
+--- a/apps/desktop/macos/Flutter/GeneratedPluginRegistrant.swift
++++ b/apps/desktop/macos/Flutter/GeneratedPluginRegistrant.swift
+@@ -5,6 +5,8 @@
+ import FlutterMacOS
+ import Foundation
+ 
++import desktop_drop
+ 
+ func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
++  DesktopDropPlugin.register(with: registry.registrar(forPlugin: "DesktopDropPlugin"))
+ }
+diff --git a/apps/desktop/macos/Runner.xcodeproj/project.pbxproj b/apps/desktop/macos/Runner.xcodeproj/project.pbxproj
+index 7342748..24b4e6b 100644
+--- a/apps/desktop/macos/Runner.xcodeproj/project.pbxproj
++++ b/apps/desktop/macos/Runner.xcodeproj/project.pbxproj
+@@ -27,6 +27,7 @@
+ 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
+ 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
+ 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
++		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+ /* End PBXBuildFile section */
+ 
+ /* Begin PBXContainerItemProxy section */
+@@ -78,6 +79,7 @@
+ 		33E5194F232828860026EE4D /* AppInfo.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppInfo.xcconfig; sourceTree = "<group>"; };
+ 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+ 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
++		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
+ /* End PBXFileReference section */
+ 
+ /* Begin PBXFrameworksBuildPhase section */
+@@ -92,6 +94,7 @@
+ 			isa = PBXFrameworksBuildPhase;
+ 			buildActionMask = 2147483647;
+ 			files = (
++				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+ 			);
+ 			runOnlyForDeploymentPostprocessing = 0;
+ 		};
+@@ -151,6 +154,7 @@
+ 		33CEB47122A05771004F2AC0 /* Flutter */ = {
+ 			isa = PBXGroup;
+ 			children = (
++				78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */,
+ 				335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */,
+ 				33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */,
+ 				33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */,
+@@ -201,6 +205,9 @@
+ 			productType = "com.apple.product-type.bundle.unit-test";
+ 		};
+ 		33CC10EC2044A3C60003C045 /* Runner */ = {
++			packageProductDependencies = (
++				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
++			);
+ 			isa = PBXNativeTarget;
+ 			buildConfigurationList = 33CC10FB2044A3C60003C045 /* Build configuration list for PBXNativeTarget "Runner" */;
+ 			buildPhases = (
+@@ -224,6 +231,9 @@
+ 
+ /* Begin PBXProject section */
+ 		33CC10E52044A3C60003C045 /* Project object */ = {
++			packageReferences = (
++				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */,
++			);
+ 			isa = PBXProject;
+ 			attributes = {
+ 				BuildIndependentTargetsInParallel = YES;
+@@ -461,7 +471,7 @@
+ 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+ 				GCC_WARN_UNUSED_FUNCTION = YES;
+ 				GCC_WARN_UNUSED_VARIABLE = YES;
+-				MACOSX_DEPLOYMENT_TARGET = 10.15;
++				MACOSX_DEPLOYMENT_TARGET = 12.0;
+ 				MTL_ENABLE_DEBUG_INFO = NO;
+ 				SDKROOT = macosx;
+ 				SWIFT_COMPILATION_MODE = wholemodule;
+@@ -543,7 +553,7 @@
+ 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+ 				GCC_WARN_UNUSED_FUNCTION = YES;
+ 				GCC_WARN_UNUSED_VARIABLE = YES;
+-				MACOSX_DEPLOYMENT_TARGET = 10.15;
++				MACOSX_DEPLOYMENT_TARGET = 12.0;
+ 				MTL_ENABLE_DEBUG_INFO = YES;
+ 				ONLY_ACTIVE_ARCH = YES;
+ 				SDKROOT = macosx;
+@@ -593,7 +603,7 @@
+ 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+ 				GCC_WARN_UNUSED_FUNCTION = YES;
+ 				GCC_WARN_UNUSED_VARIABLE = YES;
+-				MACOSX_DEPLOYMENT_TARGET = 10.15;
++				MACOSX_DEPLOYMENT_TARGET = 12.0;
+ 				MTL_ENABLE_DEBUG_INFO = NO;
+ 				SDKROOT = macosx;
+ 				SWIFT_COMPILATION_MODE = wholemodule;
+@@ -700,6 +710,18 @@
+ 			defaultConfigurationName = Release;
+ 		};
+ /* End XCConfigurationList section */
++/* Begin XCLocalSwiftPackageReference section */
++		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */ = {
++			isa = XCLocalSwiftPackageReference;
++			relativePath = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage;
++		};
++/* End XCLocalSwiftPackageReference section */
++/* Begin XCSwiftPackageProductDependency section */
++		78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */ = {
++			isa = XCSwiftPackageProductDependency;
++			productName = FlutterGeneratedPluginSwiftPackage;
++		};
++/* End XCSwiftPackageProductDependency section */
+ 	};
+ 	rootObject = 33CC10E52044A3C60003C045 /* Project object */;
+ }
+diff --git a/apps/desktop/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme b/apps/desktop/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme
+index a925a94..28eacaf 100644
+--- a/apps/desktop/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme
++++ b/apps/desktop/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme
+@@ -1,99 +1,117 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<Scheme
+-   LastUpgradeVersion = "1510"
+-   version = "1.3">
+-   <BuildAction
+-      parallelizeBuildables = "YES"
+-      buildImplicitDependencies = "YES">
+-      <BuildActionEntries>
+-         <BuildActionEntry
+-            buildForTesting = "YES"
+-            buildForRunning = "YES"
+-            buildForProfiling = "YES"
+-            buildForArchiving = "YES"
+-            buildForAnalyzing = "YES">
+-            <BuildableReference
+-               BuildableIdentifier = "primary"
+-               BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-               BuildableName = "swifttransfer_desktop.app"
+-               BlueprintName = "Runner"
+-               ReferencedContainer = "container:Runner.xcodeproj">
+-            </BuildableReference>
+-         </BuildActionEntry>
+-      </BuildActionEntries>
+-   </BuildAction>
+-   <TestAction
+-      buildConfiguration = "Debug"
+-      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+-      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+-      shouldUseLaunchSchemeArgsEnv = "YES">
+-      <MacroExpansion>
+-         <BuildableReference
+-            BuildableIdentifier = "primary"
+-            BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-            BuildableName = "swifttransfer_desktop.app"
+-            BlueprintName = "Runner"
+-            ReferencedContainer = "container:Runner.xcodeproj">
+-         </BuildableReference>
+-      </MacroExpansion>
+-      <Testables>
+-         <TestableReference
+-            skipped = "NO"
+-            parallelizable = "YES">
+-            <BuildableReference
+-               BuildableIdentifier = "primary"
+-               BlueprintIdentifier = "331C80D4294CF70F00263BE5"
+-               BuildableName = "RunnerTests.xctest"
+-               BlueprintName = "RunnerTests"
+-               ReferencedContainer = "container:Runner.xcodeproj">
+-            </BuildableReference>
+-         </TestableReference>
+-      </Testables>
+-   </TestAction>
+-   <LaunchAction
+-      buildConfiguration = "Debug"
+-      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+-      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+-      launchStyle = "0"
+-      useCustomWorkingDirectory = "NO"
+-      ignoresPersistentStateOnLaunch = "NO"
+-      debugDocumentVersioning = "YES"
+-      debugServiceExtension = "internal"
+-      enableGPUValidationMode = "1"
+-      allowLocationSimulation = "YES">
+-      <BuildableProductRunnable
+-         runnableDebuggingMode = "0">
+-         <BuildableReference
+-            BuildableIdentifier = "primary"
+-            BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-            BuildableName = "swifttransfer_desktop.app"
+-            BlueprintName = "Runner"
+-            ReferencedContainer = "container:Runner.xcodeproj">
+-         </BuildableReference>
+-      </BuildableProductRunnable>
+-   </LaunchAction>
+-   <ProfileAction
+-      buildConfiguration = "Profile"
+-      shouldUseLaunchSchemeArgsEnv = "YES"
+-      savedToolIdentifier = ""
+-      useCustomWorkingDirectory = "NO"
+-      debugDocumentVersioning = "YES">
+-      <BuildableProductRunnable
+-         runnableDebuggingMode = "0">
+-         <BuildableReference
+-            BuildableIdentifier = "primary"
+-            BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-            BuildableName = "swifttransfer_desktop.app"
+-            BlueprintName = "Runner"
+-            ReferencedContainer = "container:Runner.xcodeproj">
+-         </BuildableReference>
+-      </BuildableProductRunnable>
+-   </ProfileAction>
+-   <AnalyzeAction
+-      buildConfiguration = "Debug">
+-   </AnalyzeAction>
+-   <ArchiveAction
+-      buildConfiguration = "Release"
+-      revealArchiveInOrganizer = "YES">
+-   </ArchiveAction>
+-</Scheme>
++<?xml version="1.0" encoding="UTF-8"?>
++<Scheme
++   LastUpgradeVersion = "1510"
++   version = "1.3">
++   <BuildAction
++      parallelizeBuildables = "YES"
++      buildImplicitDependencies = "YES">
++      <PreActions>
++         <ExecutionAction
++            ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
++            <ActionContent
++               title = "Run Prepare Flutter Framework Script"
++               scriptText = "&quot;$FLUTTER_ROOT&quot;/packages/flutter_tools/bin/macos_assemble.sh prepare&#10;">
++               <EnvironmentBuildable>
++                  <BuildableReference
++                     BuildableIdentifier = "primary"
++                     BlueprintIdentifier = "33CC10EC2044A3C60003C045"
++                     BuildableName = "swifttransfer_desktop.app"
++                     BlueprintName = "Runner"
++                     ReferencedContainer = "container:Runner.xcodeproj">
++                  </BuildableReference>
++               </EnvironmentBuildable>
++            </ActionContent>
++         </ExecutionAction>
++      </PreActions>
++      <BuildActionEntries>
++         <BuildActionEntry
++            buildForTesting = "YES"
++            buildForRunning = "YES"
++            buildForProfiling = "YES"
++            buildForArchiving = "YES"
++            buildForAnalyzing = "YES">
++            <BuildableReference
++               BuildableIdentifier = "primary"
++               BlueprintIdentifier = "33CC10EC2044A3C60003C045"
++               BuildableName = "swifttransfer_desktop.app"
++               BlueprintName = "Runner"
++               ReferencedContainer = "container:Runner.xcodeproj">
++            </BuildableReference>
++         </BuildActionEntry>
++      </BuildActionEntries>
++   </BuildAction>
++   <TestAction
++      buildConfiguration = "Debug"
++      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
++      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
++      shouldUseLaunchSchemeArgsEnv = "YES">
++      <MacroExpansion>
++         <BuildableReference
++            BuildableIdentifier = "primary"
++            BlueprintIdentifier = "33CC10EC2044A3C60003C045"
++            BuildableName = "swifttransfer_desktop.app"
++            BlueprintName = "Runner"
++            ReferencedContainer = "container:Runner.xcodeproj">
++         </BuildableReference>
++      </MacroExpansion>
++      <Testables>
++         <TestableReference
++            skipped = "NO"
++            parallelizable = "YES">
++            <BuildableReference
++               BuildableIdentifier = "primary"
++               BlueprintIdentifier = "331C80D4294CF70F00263BE5"
++               BuildableName = "RunnerTests.xctest"
++               BlueprintName = "RunnerTests"
++               ReferencedContainer = "container:Runner.xcodeproj">
++            </BuildableReference>
++         </TestableReference>
++      </Testables>
++   </TestAction>
++   <LaunchAction
++      buildConfiguration = "Debug"
++      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
++      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
++      launchStyle = "0"
++      useCustomWorkingDirectory = "NO"
++      ignoresPersistentStateOnLaunch = "NO"
++      debugDocumentVersioning = "YES"
++      debugServiceExtension = "internal"
++      enableGPUValidationMode = "1"
++      allowLocationSimulation = "YES">
++      <BuildableProductRunnable
++         runnableDebuggingMode = "0">
++         <BuildableReference
++            BuildableIdentifier = "primary"
++            BlueprintIdentifier = "33CC10EC2044A3C60003C045"
++            BuildableName = "swifttransfer_desktop.app"
++            BlueprintName = "Runner"
++            ReferencedContainer = "container:Runner.xcodeproj">
++         </BuildableReference>
++      </BuildableProductRunnable>
++   </LaunchAction>
++   <ProfileAction
++      buildConfiguration = "Profile"
++      shouldUseLaunchSchemeArgsEnv = "YES"
++      savedToolIdentifier = ""
++      useCustomWorkingDirectory = "NO"
++      debugDocumentVersioning = "YES">
++      <BuildableProductRunnable
++         runnableDebuggingMode = "0">
++         <BuildableReference
++            BuildableIdentifier = "primary"
++            BlueprintIdentifier = "33CC10EC2044A3C60003C045"
++            BuildableName = "swifttransfer_desktop.app"
++            BlueprintName = "Runner"
++            ReferencedContainer = "container:Runner.xcodeproj">
++         </BuildableReference>
++      </BuildableProductRunnable>
++   </ProfileAction>
++   <AnalyzeAction
++      buildConfiguration = "Debug">
++   </AnalyzeAction>
++   <ArchiveAction
++      buildConfiguration = "Release"
++      revealArchiveInOrganizer = "YES">
++   </ArchiveAction>
++</Scheme>
+diff --git a/apps/desktop/macos/Runner/DebugProfile.entitlements b/apps/desktop/macos/Runner/DebugProfile.entitlements
+index dddb8a3..52ccd34 100644
+--- a/apps/desktop/macos/Runner/DebugProfile.entitlements
++++ b/apps/desktop/macos/Runner/DebugProfile.entitlements
+@@ -1,12 +1,16 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+-<plist version="1.0">
+-<dict>
+-	<key>com.apple.security.app-sandbox</key>
+-	<true/>
+-	<key>com.apple.security.cs.allow-jit</key>
+-	<true/>
+-	<key>com.apple.security.network.server</key>
+-	<true/>
+-</dict>
+-</plist>
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>com.apple.security.app-sandbox</key>
++	<true/>
++	<key>com.apple.security.cs.allow-jit</key>
++	<true/>
++	<key>com.apple.security.network.server</key>
++	<true/>
++	<key>com.apple.security.network.client</key>
++	<true/>
++	<key>com.apple.security.files.user-selected.read-write</key>
++	<true/>
++</dict>
++</plist>
+diff --git a/apps/desktop/macos/Runner/Release.entitlements b/apps/desktop/macos/Runner/Release.entitlements
+index 852fa1a..05ff219 100644
+--- a/apps/desktop/macos/Runner/Release.entitlements
++++ b/apps/desktop/macos/Runner/Release.entitlements
+@@ -1,8 +1,14 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+-<plist version="1.0">
+-<dict>
+-	<key>com.apple.security.app-sandbox</key>
+-	<true/>
+-</dict>
+-</plist>
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>com.apple.security.app-sandbox</key>
++	<true/>
++	<key>com.apple.security.network.client</key>
++	<true/>
++	<key>com.apple.security.network.server</key>
++	<true/>
++	<key>com.apple.security.files.user-selected.read-write</key>
++	<true/>
++</dict>
++</plist>
+diff --git a/apps/desktop/pubspec.lock b/apps/desktop/pubspec.lock
+index e616346..25fcdae 100644
+--- a/apps/desktop/pubspec.lock
++++ b/apps/desktop/pubspec.lock
+@@ -1,149 +1,157 @@
+-# Generated by pub
+-# See https://dart.dev/tools/pub/glossary#lockfile
+-packages:
+-  args:
+-    dependency: transitive
+-    description:
+-      name: args
+-      sha256: d0481093c50b1da8910eb0bb301626d4d8eb7284aa739614d2b394ee09e3ea04
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "2.7.0"
+-  characters:
+-    dependency: transitive
+-    description:
+-      name: characters
+-      sha256: f71061c654a3380576a52b451dd5532377954cf9dbd272a78fc8479606670803
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "1.4.0"
+-  collection:
+-    dependency: transitive
+-    description:
+-      name: collection
+-      sha256: "2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "1.19.1"
+-  cross_file:
+-    dependency: transitive
+-    description:
+-      name: cross_file
+-      sha256: "28bb3ae56f117b5aec029d702a90f57d285cd975c3c5c281eaca38dbc47c5937"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "0.3.5+2"
+-  dbus:
+-    dependency: transitive
+-    description:
+-      name: dbus
+-      sha256: a48d5da28e89bd02196e80d81ed8d7954923d00a0f4a68cc20b575038f023383
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "0.7.15"
+-  desktop_drop:
+-    dependency: "direct main"
+-    description:
+-      name: desktop_drop
+-      sha256: "47ded09c85909edfed644fd4cbb5051b040d0aed5c79e7e062ea4b3b7156dbe4"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "0.8.4"
+-  ffi:
+-    dependency: transitive
+-    description:
+-      name: ffi
+-      sha256: "6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "2.2.0"
+-  flutter:
+-    dependency: "direct main"
+-    description: flutter
+-    source: sdk
+-    version: "0.0.0"
+-  flutter_web_plugins:
+-    dependency: transitive
+-    description: flutter
+-    source: sdk
+-    version: "0.0.0"
+-  material_color_utilities:
+-    dependency: transitive
+-    description:
+-      name: material_color_utilities
+-      sha256: f7142bb1154231d7ea5f96bc7bde4bda2a0945d2806bb11670e30b850d56bdec
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "0.11.1"
+-  meta:
+-    dependency: transitive
+-    description:
+-      name: meta
+-      sha256: e3641ec5d63ebf0d9b41bd43201a66e3fc79a65db5f61fc181f04cd27aab950c
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "1.16.0"
+-  petitparser:
+-    dependency: transitive
+-    description:
+-      name: petitparser
+-      sha256: "91bd59303e9f769f108f8df05e371341b15d59e995e6806aefab827b58336675"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "7.0.2"
+-  qr:
+-    dependency: transitive
+-    description:
+-      name: qr
+-      sha256: "2c0189dca64a3ab08dda7acd7911c89af2374f08eb4eaded3e8ef4609f3b9c8b"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "3.0.3"
+-  qr_flutter:
+-    dependency: "direct main"
+-    description:
+-      name: qr_flutter
+-      sha256: "5095f0fc6e3f71d08adef8feccc8cea4f12eec18a2e31c2e8d82cb6019f4b097"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "4.1.0"
+-  sky_engine:
+-    dependency: transitive
+-    description: flutter
+-    source: sdk
+-    version: "0.0.0"
+-  universal_platform:
+-    dependency: transitive
+-    description:
+-      name: universal_platform
+-      sha256: "64e16458a0ea9b99260ceb5467a214c1f298d647c659af1bff6d3bf82536b1ec"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "1.1.0"
+-  vector_math:
+-    dependency: transitive
+-    description:
+-      name: vector_math
+-      sha256: d530bd74fea330e6e364cda7a85019c434070188383e1cd8d9777ee586914c5b
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "2.2.0"
+-  web:
+-    dependency: transitive
+-    description:
+-      name: web
+-      sha256: "868d88a33d8a87b18ffc05f9f030ba328ffefba92d6c127917a2ba740f9cfe4a"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "1.1.1"
+-  xml:
+-    dependency: transitive
+-    description:
+-      name: xml
+-      sha256: "971043b3a0d3da28727e40ed3e0b5d18b742fa5a68665cca88e74b7876d5e025"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "6.6.1"
+-sdks:
+-  dart: ">=3.9.2 <4.0.0"
+-  flutter: ">=3.7.0"
++# Generated by pub
++# See https://dart.dev/tools/pub/glossary#lockfile
++packages:
++  args:
++    dependency: transitive
++    description:
++      name: args
++      sha256: d0481093c50b1da8910eb0bb301626d4d8eb7284aa739614d2b394ee09e3ea04
++      url: "https://pub.dev"
++    source: hosted
++    version: "2.7.0"
++  characters:
++    dependency: transitive
++    description:
++      name: characters
++      sha256: faf38497bda5ead2a8c7615f4f7939df04333478bf32e4173fcb06d428b5716b
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.4.1"
++  collection:
++    dependency: transitive
++    description:
++      name: collection
++      sha256: "2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76"
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.19.1"
++  cross_file:
++    dependency: transitive
++    description:
++      name: cross_file
++      sha256: "28bb3ae56f117b5aec029d702a90f57d285cd975c3c5c281eaca38dbc47c5937"
++      url: "https://pub.dev"
++    source: hosted
++    version: "0.3.5+2"
++  dbus:
++    dependency: transitive
++    description:
++      name: dbus
++      sha256: a48d5da28e89bd02196e80d81ed8d7954923d00a0f4a68cc20b575038f023383
++      url: "https://pub.dev"
++    source: hosted
++    version: "0.7.15"
++  desktop_drop:
++    dependency: "direct main"
++    description:
++      name: desktop_drop
++      sha256: "47ded09c85909edfed644fd4cbb5051b040d0aed5c79e7e062ea4b3b7156dbe4"
++      url: "https://pub.dev"
++    source: hosted
++    version: "0.8.4"
++  ffi:
++    dependency: transitive
++    description:
++      name: ffi
++      sha256: "6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45"
++      url: "https://pub.dev"
++    source: hosted
++    version: "2.2.0"
++  flutter:
++    dependency: "direct main"
++    description: flutter
++    source: sdk
++    version: "0.0.0"
++  flutter_web_plugins:
++    dependency: transitive
++    description: flutter
++    source: sdk
++    version: "0.0.0"
++  listen:
++    dependency: transitive
++    description:
++      name: listen
++      sha256: "47501a08016a43fcad79252439d723f50f14f88fa7bfd8a177e0a417e5c9e1f2"
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.0.1"
++  material_color_utilities:
++    dependency: transitive
++    description:
++      name: material_color_utilities
++      sha256: "9c337007e82b1889149c82ed242ed1cb24a66044e30979c44912381e9be4c48b"
++      url: "https://pub.dev"
++    source: hosted
++    version: "0.13.0"
++  meta:
++    dependency: transitive
++    description:
++      name: meta
++      sha256: "307249ce4ff29d58a18e97f6345f539382eb9c9c29ecda628900f31de0443dd9"
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.19.0"
++  petitparser:
++    dependency: transitive
++    description:
++      name: petitparser
++      sha256: "91bd59303e9f769f108f8df05e371341b15d59e995e6806aefab827b58336675"
++      url: "https://pub.dev"
++    source: hosted
++    version: "7.0.2"
++  qr:
++    dependency: transitive
++    description:
++      name: qr
++      sha256: "2c0189dca64a3ab08dda7acd7911c89af2374f08eb4eaded3e8ef4609f3b9c8b"
++      url: "https://pub.dev"
++    source: hosted
++    version: "3.0.3"
++  qr_flutter:
++    dependency: "direct main"
++    description:
++      name: qr_flutter
++      sha256: "5095f0fc6e3f71d08adef8feccc8cea4f12eec18a2e31c2e8d82cb6019f4b097"
++      url: "https://pub.dev"
++    source: hosted
++    version: "4.1.0"
++  sky_engine:
++    dependency: transitive
++    description: flutter
++    source: sdk
++    version: "0.0.0"
++  universal_platform:
++    dependency: transitive
++    description:
++      name: universal_platform
++      sha256: "64e16458a0ea9b99260ceb5467a214c1f298d647c659af1bff6d3bf82536b1ec"
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.1.0"
++  vector_math:
++    dependency: transitive
++    description:
++      name: vector_math
++      sha256: fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc
++      url: "https://pub.dev"
++    source: hosted
++    version: "2.4.4"
++  web:
++    dependency: transitive
++    description:
++      name: web
++      sha256: "868d88a33d8a87b18ffc05f9f030ba328ffefba92d6c127917a2ba740f9cfe4a"
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.1.1"
++  xml:
++    dependency: transitive
++    description:
++      name: xml
++      sha256: "971043b3a0d3da28727e40ed3e0b5d18b742fa5a68665cca88e74b7876d5e025"
++      url: "https://pub.dev"
++    source: hosted
++    version: "6.6.1"
++sdks:
++  dart: ">=3.13.0-0 <4.0.0"
++  flutter: ">=3.7.0"
+diff --git a/apps/desktop/windows/flutter/generated_plugin_registrant.cc b/apps/desktop/windows/flutter/generated_plugin_registrant.cc
+index 8b6d468..bf646d2 100644
+--- a/apps/desktop/windows/flutter/generated_plugin_registrant.cc
++++ b/apps/desktop/windows/flutter/generated_plugin_registrant.cc
+@@ -6,6 +6,9 @@
+ 
+ #include "generated_plugin_registrant.h"
+ 
++#include <desktop_drop/desktop_drop_plugin.h>
+ 
+ void RegisterPlugins(flutter::PluginRegistry* registry) {
++  DesktopDropPluginRegisterWithRegistrar(
++      registry->GetRegistrarForPlugin("DesktopDropPlugin"));
+ }
+diff --git a/apps/desktop/windows/flutter/generated_plugins.cmake b/apps/desktop/windows/flutter/generated_plugins.cmake
+index b93c4c3..696f9e4 100644
+--- a/apps/desktop/windows/flutter/generated_plugins.cmake
++++ b/apps/desktop/windows/flutter/generated_plugins.cmake
+@@ -3,6 +3,7 @@
+ #
+ 
+ list(APPEND FLUTTER_PLUGIN_LIST
++  desktop_drop
+ )
+ 
+ list(APPEND FLUTTER_FFI_PLUGIN_LIST
+diff --git a/apps/ios/README.md b/apps/ios/README.md
+index 8935623..49761cb 100644
+--- a/apps/ios/README.md
++++ b/apps/ios/README.md
+@@ -1,117 +1,117 @@
+-# iPhone / iPad 客户端
+-
+-<!-- 2026-12-02：补充原生 iOS 实现、逐项对照、Mac 构建和验证边界。 -->
+-
+-原生 SwiftUI，最低 iOS 17；通过 [iOS Rust 桥接](../../crates/ios/src/lib.rs) 复用 Android 的协议、身份校验、任务数据库、分块传输、SHA-256、暂停／恢复和取消逻辑。不通过 WebView 加载原型。
+-
+-**当前状态：源码已实现并作静态核对，尚未通过 Xcode 完整编译或 iPhone 功能验收。** Linux Swift 的语法／可移植类型检查不能验证 SwiftUI、UIKit、PhotoKit、Keychain、Bonjour、签名和 Apple 链接。不能据此保证搬到 Mac 后一次编译成功。
+-
+-## 构建
+-
+-### 当前 Windows / Linux builder
+-
+-只使用现有固定容器 `android-builder`，不在 Windows 安装工具，不下载或拼装 Apple SDK：
+-
+-```powershell
+-python .\builder\builder.py -Action ios-check -Mode enterprise -Config '.local\android-builder.json' -Offline -SkipTestRecord
+-```
+-
+-仓库根目录执行；详细依赖准备见 [builder 说明](../../builder/README.md)。该入口检查：
+-
+-- 当前源码的 Rust iOS 桥接 `cargo check`、`cargo build`、`cargo fmt --check`。
+-- 本次 Linux 动态库生成的 UniFFI Swift/C 签名；不复用旧 Android 绑定。
+-- 主程序、分享扩展和真实生成绑定的 Swift 语法。
+-- 真实绑定、[模型](SwiftTransfer/Models.swift)、[核心调用层](SwiftTransfer/CoreClient.swift) 的 Swift 5 类型检查，启用完整并发诊断并将警告视为错误。
+-- XcodeGen YAML、两个 Target 的 App Group、隐私声明和 Mac 脚本语法。
+-
+-成功标记是 `.build/android-builder/<run-id>/IOS_STATIC_CHECK_SUCCESS`，不是 APK／IPA，也不是 Apple SDK 编译成功。缺少 Swift 编译器会失败，不写完整检查成功标记。默认不生成测试记录。
+-
+-### Mac / Xcode
+-
+-必须是 Apple Mac 上已准备并授权使用的完整 Xcode；建议 Xcode 16.3 或更新版本。需已有 `xcodegen`、Rust **1.90.0**，以及以下已安装的 Rust 标准库：
+-
+-- `aarch64-apple-ios`
+-- `aarch64-apple-ios-sim`
+-- `x86_64-apple-ios`
+-- 当前 Mac 的宿主 target
+-
+-脚本只预检已有工具，不自动安装 Rust、target、Xcode 或 XcodeGen；Cargo 仍可能按锁文件下载尚未缓存的项目依赖。企业依赖访问必须另行配置符合组织政策的 Mac 环境，不复制 Windows 凭据。
+-
+-在仓库根目录运行：
+-
+-```bash
+-bash apps/ios/build-mac.sh
+-```
+-
+-[构建入口](build-mac.sh) 从当前源码生成 Mac 绑定、三个 Apple 静态库 slice、设备／模拟器 XCFramework、Xcode 工程，然后执行无签名模拟器构建。已有 XCFramework 移到本工程的构建目录保留，不清空共享缓存。失败立即退出，不用旧库伪装本次成功。
+-
+-输出：
+-
+-- `Generated/`：真实 Swift 绑定、FFI 头文件和模块映射。
+-- `Frameworks/SwiftTransferCore.xcframework`：本次 Apple 静态库。
+-- `SwiftTransfer.xcodeproj`：由 [project.yml](project.yml) 生成，不手改生成工程。
+-- `.build/DerivedData/Build/Products/Debug-iphonesimulator/SwiftTransfer.app`。
+-
+-真机前需在工程配置中设置自己的 `DEVELOPMENT_TEAM`、主程序和扩展 Bundle ID，以及共同的 `APP_GROUP`。默认标识只是占位值：`app.swifttransfer.ios`、`app.swifttransfer.ios.share`、`group.app.swifttransfer.shared`。两个 Target 必须拥有同一 App Group entitlement 和匹配的签名配置；无签名模拟器编译不证明分享扩展可运行。发行归档、图标资产、App Store 隐私审核和分发签名尚未验收。
+-
+-## 页面、元素和 Android 功能对照
+-
+-依据 [手机原型](../../Docs/UI/ui.html)、[Android 主界面](../android/app/src/main/java/app/swifttransfer/TransferScreen.kt)、[Android 仓库层](../android/app/src/main/java/app/swifttransfer/TransferRepository.kt) 及共享 Rust API。
+-
+-以下各项均表示**代码实现／静态核对**，不是视觉或真机验收勾选；未运行的项统一待 Mac／iPhone 验收。
+-
+-| 页面／功能 | 已接线的元素与行为 | iOS 实现 |
+-|---|---|---|
+-| 首页框架 | 标志、标题、口号、扫码、更多、首页／记录／更多底导航 | [SwiftTransferApp](SwiftTransfer/SwiftTransferApp.swift) |
+-| 附近设备 | 固定高度、滚动提示、刷新、图标、名称、地址、平台、发送按钮 | [SwiftTransferApp](SwiftTransfer/SwiftTransferApp.swift) |
+-| 设备状态 | 解析中占位、离线置灰禁发、认证探测后允许发送；离线 60 秒隐藏，时间持久化；不删信任或历史 | [TransferRepository](SwiftTransfer/TransferRepository.swift)、[LocalDiscovery](SwiftTransfer/LocalDiscovery.swift) |
+-| 前台任务 | 进行中列表、接收请求入口、任务详情入口、空态与错误提示 | [SwiftTransferApp](SwiftTransfer/SwiftTransferApp.swift) |
+-| 发送抽屉 | 目标设备、换设备、文字／链接、照片视频、文件、数量／大小、移除、清空确认、发送 | [SendPage](SwiftTransfer/SendPage.swift) |
+-| 草稿 | 文本编辑与粘贴、展开编辑、持久保存、取消选择保留草稿、发送与清空只清私有副本 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 设备选择 | 在线／离线按钮状态与首页一致；选中后返回草稿 | [SendPage](SwiftTransfer/SendPage.swift) |
+-| 文件选择 | 系统 Files 多选；拒绝目录和符号链接；协调读取并复制授权文件 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 媒体入口 | 照片权限、limited 状态、空态、加载和失败提示、设置入口 | [MediaPickerPage](SwiftTransfer/MediaPickerPage.swift) |
+-| 媒体筛选 | 相簿、图片／视频、全部／日／月、文件名搜索、修改日期、视频时长 | [MediaPickerPage](SwiftTransfer/MediaPickerPage.swift) |
+-| 媒体选择 | 单选切换、可见项目全选／取消、跨筛选保留选择、原资源导出到草稿 | [MediaPickerPage](SwiftTransfer/MediaPickerPage.swift) |
+-| 发送结果 | 请求提交后关闭发送页；明确“已提交不等于已接收／完成”；清理失败不提示为发送失败 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 添加设备 | 本机地址、复制、手动地址连接、一次性邀请二维码、倒计时、刷新／关闭撤销 | [SendPage](SwiftTransfer/SendPage.swift) |
+-| 实时扫码 | 授权、相机预览、扫码框、识别中、连接中、成功／失败、重扫、返回 | [ScanPage](SwiftTransfer/ScanPage.swift) |
+-| 图片扫码 | 系统选图、本地 Vision 解码、无二维码提示、非本应用邀请拒绝 | [ScanPage](SwiftTransfer/ScanPage.swift) |
+-| 接收确认 | 对端名称、真实来源名称／目录／大小、包含文字提示、倒计时、拒绝／批准 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
+-| 配对与信任 | 比较码确认；可选信任并入白名单；扫码／手动添加不自动建立永久信任 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
+-| 自动接收 | 总开关＋可信身份＋逐设备白名单；文件需验证保存位置；核心无条件自动接收保持关闭 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 历史列表 | 方向、多设备、全部设备、数量、50 条分页、空态、详细／精简视图 | [HistoryPage](SwiftTransfer/HistoryPage.swift) |
+-| 历史设备 | 累积已加载页的设备，筛选后不丢失已显示过的筛选选项 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 历史文件 | 网格／列表切换，按实际列数默认三行、展开／收起、图片占位或真实缩略图 | [HistoryPage](SwiftTransfer/HistoryPage.swift) |
+-| 任务进度 | 实时字节与已校验进度分离；独立约 250ms 活动查询、速率、剩余时间、完成数 | [HistoryPage](SwiftTransfer/HistoryPage.swift)、[TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 任务详情 | 对端／方向／时间／状态、文字全文与复制、错误信息、目录导航、文件集合 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
+-| 任务控制 | 暂停、继续、重试、取消；接收任务取消可选择是否删除已完成文件 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
+-| 单文件控制 | 按状态显示暂停／继续／重试／取消；不提供误导性的整任务成品删除选项 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
+-| 完成文件 | 多选、全选、系统分享；未完成项禁用；导出失败或关闭时清理临时分享副本 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift)、[FilesStore](SwiftTransfer/FilesStore.swift) |
+-| 文件详情 | 实际成品名称、大小、位置、修改时间、SHA-256、错误；QuickLook 预览与分享 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
+-| 更多 | 应用设备名、设置、教程／帮助、隐私、反馈、关于 | [InformationPages](SwiftTransfer/InformationPages.swift) |
+-| 设备命名 | 首次 `iPhone-xxxx`／`iPad-xxxx` 并保存；用户改名优先；16 UTF-16 单元，拒绝控制字符 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 网络设置 | 端口校验并提示下次启动生效；不使用私有 API 跳转 Wi-Fi 设置 | [InformationPages](SwiftTransfer/InformationPages.swift) |
+-| 信任管理 | 居中限高滚动弹框、离线可信设备、逐台确认解除并移出白名单 | [InformationPages](SwiftTransfer/InformationPages.swift) |
+-| 偏好 | 声音开关、完成提示音；更新设置持久化，但与 Android 一样明示更新服务未配置 | [InformationPages](SwiftTransfer/InformationPages.swift) |
+-| 保存位置 | 默认 Documents 下按年月归档、自定义授权目录、恢复默认、授权失效提示 | [FilesStore](SwiftTransfer/FilesStore.swift) |
+-| 清除记录 | 二次确认、调用核心状态检查，不删除用户成品和信任 | [InformationPages](SwiftTransfer/InformationPages.swift) |
+-| 帮助／隐私／关于 | 独立原生页面、返回、局域网说明、权限与本机处理说明、版本信息 | [InformationPages](SwiftTransfer/InformationPages.swift) |
+-| 反馈 | 500 字、可选联系方式、最多三张截图、用户选择分享目标；不自动上传 | [InformationPages](SwiftTransfer/InformationPages.swift) |
+-| 系统分享导入 | 文本／链接／文件／媒体、App Group 原子 inbox、重启去重、回到主程序打开草稿 | [ShareViewController](ShareExtension/ShareViewController.swift)、[SharedInbox](Shared/SharedInbox.swift) |
+-| 外部打开 | URL 邀请／Files 文件；冷启动先排队，核心就绪后处理 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
+-| 网络恢复 | Bonjour、网络路径变更、前台重新通知核心；身份不随名称或 IP 变化 | [LocalDiscovery](SwiftTransfer/LocalDiscovery.swift) |
+-| 可靠保存 | 私有接收、校验、公开发布日志、成品映射、同名 01／02、防覆盖、取消时清理片段 | [FilesStore](SwiftTransfer/FilesStore.swift) |
+-| 数据路径与身份 | 草稿／核心来源和接收引用相对沙盒保存；Keychain 设备本地私钥；共享扩展不读取私钥 | [iOS 桥接](../../crates/ios/src/lib.rs)、[KeychainIdentity](SwiftTransfer/KeychainIdentity.swift) |
+-| 通用组件 | 浅灰／绿色、凸起卡片、原生安全区、抽屉、禁用态、统一错误提示、可访问标签 | [TransferStyle](SwiftTransfer/TransferStyle.swift) |
+-
+-## 平台差异与待验收项
+-
+-- iOS 不支持 Android 前台服务式长期后台传输；界面明示需保持前台，回到前台通知核心重连。没有虚构后台权限或不受限后台保活。
+-- 系统分享扩展不能任意唤起主 App；提示用户打开主 App 后导入。iOS 不提供可靠的来源应用名，本版不伪造来源身份。
+-- 媒体由 PhotoKit 授权相簿提供，Files 由系统文件提供方提供，不扫描任意文件系统；Live Photo 按所选照片资源导出，不承诺传输完整 Photos 编辑资产。
+-- 使用 SF Symbols 和系统文件／分享／预览控件，未照搬原型字体和浏览器控件。布局按原型映射，**尚未做像素级、所有尺寸、横屏、动态字体或 VoiceOver 实机验收**。
+-- Apple 框架类型检查、静态库链接、模拟器启动、真机签名与两个 Target 的 App Group 必须在 Mac 验证；此 Linux 环境不能完成。
+-- 真机需核对：iPhone ↔ Android 双向文字／大文件、多文件同名、媒体与分享、拒绝／过期／信任／撤销、断网换 IP、后台恢复、进程重启、单文件控制、取消删除选择、目录授权撤销、磁盘不足和 SHA-256。
+-- 沙盒重定位已采用相对私有引用和成品书签处理，但应用更新、Files 提供方重授权和发布中断恢复仍需真机故障验证；第一版不兼容此前未发布的实验数据库。
+-- 源码核对发现／修复不等于功能实测完成。只有上述 Apple 构建和实际跨设备行为通过后，才能标记完整交付验收。
++# iPhone / iPad 客户端
++
++<!-- 2026-12-02：补充原生 iOS 实现、逐项对照、Mac 构建和验证边界。 -->
++
++原生 SwiftUI，最低 iOS 17；通过 [iOS Rust 桥接](../../crates/ios/src/lib.rs) 复用 Android 的协议、身份校验、任务数据库、分块传输、SHA-256、暂停／恢复和取消逻辑。不通过 WebView 加载原型。
++
++**当前状态：源码已实现并作静态核对，尚未通过 Xcode 完整编译或 iPhone 功能验收。** Linux Swift 的语法／可移植类型检查不能验证 SwiftUI、UIKit、PhotoKit、Keychain、Bonjour、签名和 Apple 链接。不能据此保证搬到 Mac 后一次编译成功。
++
++## 构建
++
++### 当前 Windows / Linux builder
++
++只使用现有固定容器 `android-builder`，不在 Windows 安装工具，不下载或拼装 Apple SDK：
++
++```powershell
++python .\builder\builder.py -Action ios-check -Mode enterprise -Config '.local\android-builder.json' -Offline -SkipTestRecord
++```
++
++仓库根目录执行；详细依赖准备见 [builder 说明](../../builder/README.md)。该入口检查：
++
++- 当前源码的 Rust iOS 桥接 `cargo check`、`cargo build`、`cargo fmt --check`。
++- 本次 Linux 动态库生成的 UniFFI Swift/C 签名；不复用旧 Android 绑定。
++- 主程序、分享扩展和真实生成绑定的 Swift 语法。
++- 真实绑定、[模型](SwiftTransfer/Models.swift)、[核心调用层](SwiftTransfer/CoreClient.swift) 的 Swift 5 类型检查，启用完整并发诊断并将警告视为错误。
++- XcodeGen YAML、两个 Target 的 App Group、隐私声明和 Mac 脚本语法。
++
++成功标记是 `.build/android-builder/<run-id>/IOS_STATIC_CHECK_SUCCESS`，不是 APK／IPA，也不是 Apple SDK 编译成功。缺少 Swift 编译器会失败，不写完整检查成功标记。默认不生成测试记录。
++
++### Mac / Xcode
++
++必须是 Apple Mac 上已准备并授权使用的完整 Xcode；建议 Xcode 16.3 或更新版本。需已有 `xcodegen`、Rust **1.90.0**，以及以下已安装的 Rust 标准库：
++
++- `aarch64-apple-ios`
++- `aarch64-apple-ios-sim`
++- `x86_64-apple-ios`
++- 当前 Mac 的宿主 target
++
++脚本只预检已有工具，不自动安装 Rust、target、Xcode 或 XcodeGen；Cargo 仍可能按锁文件下载尚未缓存的项目依赖。企业依赖访问必须另行配置符合组织政策的 Mac 环境，不复制 Windows 凭据。
++
++在仓库根目录运行：
++
++```bash
++bash apps/ios/build-mac.sh
++```
++
++[构建入口](build-mac.sh) 从当前源码生成 Mac 绑定、三个 Apple 静态库 slice、设备／模拟器 XCFramework、Xcode 工程，然后执行无签名模拟器构建。已有 XCFramework 移到本工程的构建目录保留，不清空共享缓存。失败立即退出，不用旧库伪装本次成功。
++
++输出：
++
++- `Generated/`：真实 Swift 绑定、FFI 头文件和模块映射。
++- `Frameworks/SwiftTransferCore.xcframework`：本次 Apple 静态库。
++- `SwiftTransfer.xcodeproj`：由 [project.yml](project.yml) 生成，不手改生成工程。
++- `.build/DerivedData/Build/Products/Debug-iphonesimulator/SwiftTransfer.app`。
++
++免费 Apple ID 真机直装：工程已移除系统分享扩展与 App Group（免费账号无法申请 application-groups 能力），收件箱回退主 App 本地沙盒。真机前需在 Xcode → Settings → Accounts 登录免费 Apple ID，由 Xcode 自动生成开发证书与描述文件；自动签名会把主程序 Bundle ID `app.swifttransfer.ios` 注册到你的个人 team，若提示标识不可用，需在 Signing & Capabilities 改成唯一标识。无签名模拟器编译不证明真机签名与局域网收发可运行。发行归档、图标资产、App Store 隐私审核和分发签名尚未验收。
++
++## 页面、元素和 Android 功能对照
++
++依据 [手机原型](../../Docs/UI/ui.html)、[Android 主界面](../android/app/src/main/java/app/swifttransfer/TransferScreen.kt)、[Android 仓库层](../android/app/src/main/java/app/swifttransfer/TransferRepository.kt) 及共享 Rust API。
++
++以下各项均表示**代码实现／静态核对**，不是视觉或真机验收勾选；未运行的项统一待 Mac／iPhone 验收。
++
++| 页面／功能 | 已接线的元素与行为 | iOS 实现 |
++|---|---|---|
++| 首页框架 | 标志、标题、口号、扫码、更多、首页／记录／更多底导航 | [SwiftTransferApp](SwiftTransfer/SwiftTransferApp.swift) |
++| 附近设备 | 固定高度、滚动提示、刷新、图标、名称、地址、平台、发送按钮 | [SwiftTransferApp](SwiftTransfer/SwiftTransferApp.swift) |
++| 设备状态 | 解析中占位、离线置灰禁发、认证探测后允许发送；离线 60 秒隐藏，时间持久化；不删信任或历史 | [TransferRepository](SwiftTransfer/TransferRepository.swift)、[LocalDiscovery](SwiftTransfer/LocalDiscovery.swift) |
++| 前台任务 | 进行中列表、接收请求入口、任务详情入口、空态与错误提示 | [SwiftTransferApp](SwiftTransfer/SwiftTransferApp.swift) |
++| 发送抽屉 | 目标设备、换设备、文字／链接、照片视频、文件、数量／大小、移除、清空确认、发送 | [SendPage](SwiftTransfer/SendPage.swift) |
++| 草稿 | 文本编辑与粘贴、展开编辑、持久保存、取消选择保留草稿、发送与清空只清私有副本 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 设备选择 | 在线／离线按钮状态与首页一致；选中后返回草稿 | [SendPage](SwiftTransfer/SendPage.swift) |
++| 文件选择 | 系统 Files 多选；拒绝目录和符号链接；协调读取并复制授权文件 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 媒体入口 | 照片权限、limited 状态、空态、加载和失败提示、设置入口 | [MediaPickerPage](SwiftTransfer/MediaPickerPage.swift) |
++| 媒体筛选 | 相簿、图片／视频、全部／日／月、文件名搜索、修改日期、视频时长 | [MediaPickerPage](SwiftTransfer/MediaPickerPage.swift) |
++| 媒体选择 | 单选切换、可见项目全选／取消、跨筛选保留选择、原资源导出到草稿 | [MediaPickerPage](SwiftTransfer/MediaPickerPage.swift) |
++| 发送结果 | 请求提交后关闭发送页；明确“已提交不等于已接收／完成”；清理失败不提示为发送失败 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 添加设备 | 本机地址、复制、手动地址连接、一次性邀请二维码、倒计时、刷新／关闭撤销 | [SendPage](SwiftTransfer/SendPage.swift) |
++| 实时扫码 | 授权、相机预览、扫码框、识别中、连接中、成功／失败、重扫、返回 | [ScanPage](SwiftTransfer/ScanPage.swift) |
++| 图片扫码 | 系统选图、本地 Vision 解码、无二维码提示、非本应用邀请拒绝 | [ScanPage](SwiftTransfer/ScanPage.swift) |
++| 接收确认 | 对端名称、真实来源名称／目录／大小、包含文字提示、倒计时、拒绝／批准 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
++| 配对与信任 | 比较码确认；可选信任并入白名单；扫码／手动添加不自动建立永久信任 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
++| 自动接收 | 总开关＋可信身份＋逐设备白名单；文件需验证保存位置；核心无条件自动接收保持关闭 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 历史列表 | 方向、多设备、全部设备、数量、50 条分页、空态、详细／精简视图 | [HistoryPage](SwiftTransfer/HistoryPage.swift) |
++| 历史设备 | 累积已加载页的设备，筛选后不丢失已显示过的筛选选项 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 历史文件 | 网格／列表切换，按实际列数默认三行、展开／收起、图片占位或真实缩略图 | [HistoryPage](SwiftTransfer/HistoryPage.swift) |
++| 任务进度 | 实时字节与已校验进度分离；独立约 250ms 活动查询、速率、剩余时间、完成数 | [HistoryPage](SwiftTransfer/HistoryPage.swift)、[TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 任务详情 | 对端／方向／时间／状态、文字全文与复制、错误信息、目录导航、文件集合 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
++| 任务控制 | 暂停、继续、重试、取消；接收任务取消可选择是否删除已完成文件 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
++| 单文件控制 | 按状态显示暂停／继续／重试／取消；不提供误导性的整任务成品删除选项 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
++| 完成文件 | 多选、全选、系统分享；未完成项禁用；导出失败或关闭时清理临时分享副本 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift)、[FilesStore](SwiftTransfer/FilesStore.swift) |
++| 文件详情 | 实际成品名称、大小、位置、修改时间、SHA-256、错误；QuickLook 预览与分享 | [TaskDetailPage](SwiftTransfer/TaskDetailPage.swift) |
++| 更多 | 应用设备名、设置、教程／帮助、隐私、反馈、关于 | [InformationPages](SwiftTransfer/InformationPages.swift) |
++| 设备命名 | 首次 `iPhone-xxxx`／`iPad-xxxx` 并保存；用户改名优先；16 UTF-16 单元，拒绝控制字符 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 网络设置 | 端口校验并提示下次启动生效；不使用私有 API 跳转 Wi-Fi 设置 | [InformationPages](SwiftTransfer/InformationPages.swift) |
++| 信任管理 | 居中限高滚动弹框、离线可信设备、逐台确认解除并移出白名单 | [InformationPages](SwiftTransfer/InformationPages.swift) |
++| 偏好 | 声音开关、完成提示音；更新设置持久化，但与 Android 一样明示更新服务未配置 | [InformationPages](SwiftTransfer/InformationPages.swift) |
++| 保存位置 | 默认 Documents 下按年月归档、自定义授权目录、恢复默认、授权失效提示 | [FilesStore](SwiftTransfer/FilesStore.swift) |
++| 清除记录 | 二次确认、调用核心状态检查，不删除用户成品和信任 | [InformationPages](SwiftTransfer/InformationPages.swift) |
++| 帮助／隐私／关于 | 独立原生页面、返回、局域网说明、权限与本机处理说明、版本信息 | [InformationPages](SwiftTransfer/InformationPages.swift) |
++| 反馈 | 500 字、可选联系方式、最多三张截图、用户选择分享目标；不自动上传 | [InformationPages](SwiftTransfer/InformationPages.swift) |
++| 系统分享导入 | 文本／链接／文件／媒体、App Group 原子 inbox、重启去重、回到主程序打开草稿 | [ShareViewController](ShareExtension/ShareViewController.swift)、[SharedInbox](Shared/SharedInbox.swift) |
++| 外部打开 | URL 邀请／Files 文件；冷启动先排队，核心就绪后处理 | [TransferRepository](SwiftTransfer/TransferRepository.swift) |
++| 网络恢复 | Bonjour、网络路径变更、前台重新通知核心；身份不随名称或 IP 变化 | [LocalDiscovery](SwiftTransfer/LocalDiscovery.swift) |
++| 可靠保存 | 私有接收、校验、公开发布日志、成品映射、同名 01／02、防覆盖、取消时清理片段 | [FilesStore](SwiftTransfer/FilesStore.swift) |
++| 数据路径与身份 | 草稿／核心来源和接收引用相对沙盒保存；Keychain 设备本地私钥；共享扩展不读取私钥 | [iOS 桥接](../../crates/ios/src/lib.rs)、[KeychainIdentity](SwiftTransfer/KeychainIdentity.swift) |
++| 通用组件 | 浅灰／绿色、凸起卡片、原生安全区、抽屉、禁用态、统一错误提示、可访问标签 | [TransferStyle](SwiftTransfer/TransferStyle.swift) |
++
++## 平台差异与待验收项
++
++- iOS 不支持 Android 前台服务式长期后台传输；界面明示需保持前台，回到前台通知核心重连。没有虚构后台权限或不受限后台保活。
++- 系统分享扩展不能任意唤起主 App；提示用户打开主 App 后导入。iOS 不提供可靠的来源应用名，本版不伪造来源身份。
++- 媒体由 PhotoKit 授权相簿提供，Files 由系统文件提供方提供，不扫描任意文件系统；Live Photo 按所选照片资源导出，不承诺传输完整 Photos 编辑资产。
++- 使用 SF Symbols 和系统文件／分享／预览控件，未照搬原型字体和浏览器控件。布局按原型映射，**尚未做像素级、所有尺寸、横屏、动态字体或 VoiceOver 实机验收**。
++- Apple 框架类型检查、静态库链接、模拟器启动、真机签名与两个 Target 的 App Group 必须在 Mac 验证；此 Linux 环境不能完成。
++- 真机需核对：iPhone ↔ Android 双向文字／大文件、多文件同名、媒体与分享、拒绝／过期／信任／撤销、断网换 IP、后台恢复、进程重启、单文件控制、取消删除选择、目录授权撤销、磁盘不足和 SHA-256。
++- 沙盒重定位已采用相对私有引用和成品书签处理，但应用更新、Files 提供方重授权和发布中断恢复仍需真机故障验证；第一版不兼容此前未发布的实验数据库。
++- 源码核对发现／修复不等于功能实测完成。只有上述 Apple 构建和实际跨设备行为通过后，才能标记完整交付验收。
+diff --git a/apps/ios/ShareExtension/Info.plist b/apps/ios/ShareExtension/Info.plist
+new file mode 100644
+index 0000000..1c4ffb1
+--- /dev/null
++++ b/apps/ios/ShareExtension/Info.plist
+@@ -0,0 +1,49 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>CFBundleDevelopmentRegion</key>
++	<string>$(DEVELOPMENT_LANGUAGE)</string>
++	<key>CFBundleDisplayName</key>
++	<string>轻快传</string>
++	<key>CFBundleExecutable</key>
++	<string>$(EXECUTABLE_NAME)</string>
++	<key>CFBundleIdentifier</key>
++	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
++	<key>CFBundleInfoDictionaryVersion</key>
++	<string>6.0</string>
++	<key>CFBundleName</key>
++	<string>$(PRODUCT_NAME)</string>
++	<key>CFBundlePackageType</key>
++	<string>XPC!</string>
++	<key>CFBundleShortVersionString</key>
++	<string>1.0</string>
++	<key>CFBundleVersion</key>
++	<string>1</string>
++	<key>NSExtension</key>
++	<dict>
++		<key>NSExtensionAttributes</key>
++		<dict>
++			<key>NSExtensionActivationRule</key>
++			<dict>
++				<key>NSExtensionActivationSupportsFileWithMaxCount</key>
++				<integer>100</integer>
++				<key>NSExtensionActivationSupportsImageWithMaxCount</key>
++				<integer>100</integer>
++				<key>NSExtensionActivationSupportsMovieWithMaxCount</key>
++				<integer>100</integer>
++				<key>NSExtensionActivationSupportsText</key>
++				<true/>
++				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
++				<integer>20</integer>
++			</dict>
++		</dict>
++		<key>NSExtensionPointIdentifier</key>
++		<string>com.apple.share-services</string>
++		<key>NSExtensionPrincipalClass</key>
++		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
++	</dict>
++	<key>SharedGroupIdentifier</key>
++	<string>$(APP_GROUP)</string>
++</dict>
++</plist>
+diff --git a/apps/ios/ShareExtension/ShareExtension.entitlements b/apps/ios/ShareExtension/ShareExtension.entitlements
+new file mode 100644
+index 0000000..630f20b
+--- /dev/null
++++ b/apps/ios/ShareExtension/ShareExtension.entitlements
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>com.apple.security.application-groups</key>
++	<array>
++		<string>$(APP_GROUP)</string>
++	</array>
++</dict>
++</plist>
+diff --git a/apps/ios/Shared/SharedInbox.swift b/apps/ios/Shared/SharedInbox.swift
+index e2a6de0..5def396 100644
+--- a/apps/ios/Shared/SharedInbox.swift
++++ b/apps/ios/Shared/SharedInbox.swift
+@@ -1,34 +1,34 @@
+-// 2026-12-01: Share drafts through an App Group without exposing the engine or identity.
+-import Foundation
+-
+-struct InboxManifest: Codable {
+-    let id: String
+-    let text: String
+-    let files: [String]
+-}
+-
+-enum SharedInbox {
+-    static func root() throws -> URL {
+-        guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroupIdentifier") as? String,
+-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+-            throw NSError(domain: "SwiftTransfer", code: 1,
+-                          userInfo: [NSLocalizedDescriptionKey: "共享容器不可用，请检查两个 Target 的 App Group 和签名。"])
+-        }
+-        let root = container.appendingPathComponent("Inbox", isDirectory: true)
+-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+-        return root
+-    }
+-
+-    static func safeName(_ name: String) throws -> String {
+-        let cleaned = name.map { char -> Character in
+-            char == "/" || char == "\\" || char.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+-                ? "_" : char
+-        }
+-        let value = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
+-        guard !value.isEmpty, value != ".", value != "..", value.utf8.count <= 240 else {
+-            throw NSError(domain: "SwiftTransfer", code: 2,
+-                          userInfo: [NSLocalizedDescriptionKey: "文件名无效或过长，请重命名后重试。"])
+-        }
+-        return value
+-    }
+-}
++// 2026-12-02: Free-account build keeps the inbox inside the main app sandbox.
++// The system Share Extension and its App Group container were removed because
++// free Apple IDs cannot provision application-group entitlements.
++import Foundation
++
++struct InboxManifest: Codable {
++    let id: String
++    let text: String
++    let files: [String]
++}
++
++enum SharedInbox {
++    static func root() throws -> URL {
++        let manager = FileManager.default
++        let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
++                                      appropriateFor: nil, create: true)
++        let root = support.appendingPathComponent("SwiftTransfer/Inbox", isDirectory: true)
++        try manager.createDirectory(at: root, withIntermediateDirectories: true)
++        return root
++    }
++
++    static func safeName(_ name: String) throws -> String {
++        let cleaned = name.map { char -> Character in
++            char == "/" || char == "\\" || char.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
++                ? "_" : char
++        }
++        let value = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !value.isEmpty, value != ".", value != "..", value.utf8.count <= 240 else {
++            throw NSError(domain: "SwiftTransfer", code: 2,
++                          userInfo: [NSLocalizedDescriptionKey: "文件名无效或过长，请重命名后重试。"])
++        }
++        return value
++    }
++}
+diff --git a/apps/ios/SwiftTransfer/Info.plist b/apps/ios/SwiftTransfer/Info.plist
+new file mode 100644
+index 0000000..86ac691
+--- /dev/null
++++ b/apps/ios/SwiftTransfer/Info.plist
+@@ -0,0 +1,87 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>CFBundleDevelopmentRegion</key>
++	<string>$(DEVELOPMENT_LANGUAGE)</string>
++	<key>CFBundleDisplayName</key>
++	<string>轻快传</string>
++	<key>CFBundleDocumentTypes</key>
++	<array>
++		<dict>
++			<key>CFBundleTypeName</key>
++			<string>Files</string>
++			<key>CFBundleTypeRole</key>
++			<string>Viewer</string>
++			<key>LSHandlerRank</key>
++			<string>Alternate</string>
++			<key>LSItemContentTypes</key>
++			<array>
++				<string>public.data</string>
++				<string>public.content</string>
++			</array>
++		</dict>
++	</array>
++	<key>CFBundleExecutable</key>
++	<string>$(EXECUTABLE_NAME)</string>
++	<key>CFBundleIdentifier</key>
++	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
++	<key>CFBundleInfoDictionaryVersion</key>
++	<string>6.0</string>
++	<key>CFBundleName</key>
++	<string>$(PRODUCT_NAME)</string>
++	<key>CFBundlePackageType</key>
++	<string>APPL</string>
++	<key>CFBundleShortVersionString</key>
++	<string>1.0</string>
++	<key>CFBundleURLTypes</key>
++	<array>
++		<dict>
++			<key>CFBundleURLSchemes</key>
++			<array>
++				<string>swifttransfer</string>
++			</array>
++		</dict>
++	</array>
++	<key>CFBundleVersion</key>
++	<string>1</string>
++	<key>LSSupportsOpeningDocumentsInPlace</key>
++	<true/>
++	<key>NSBonjourServices</key>
++	<array>
++		<string>_swifttransfer._tcp</string>
++	</array>
++	<key>NSCameraUsageDescription</key>
++	<string>扫描另一台设备的一次性连接邀请二维码。</string>
++	<key>NSLocalNetworkUsageDescription</key>
++	<string>在局域网中发现设备并直接传输你选择的文件和文字。</string>
++	<key>NSPhotoLibraryUsageDescription</key>
++	<string>浏览你授权的照片、视频和相簿，选择后发送。</string>
++	<key>UIApplicationSceneManifest</key>
++	<dict>
++		<key>UIApplicationSupportsMultipleScenes</key>
++		<false/>
++		<key>UISceneConfigurations</key>
++		<dict/>
++	</dict>
++	<key>UIApplicationSupportsIndirectInputEvents</key>
++	<true/>
++	<key>UIFileSharingEnabled</key>
++	<true/>
++	<key>UILaunchScreen</key>
++	<dict/>
++	<key>UISupportedInterfaceOrientations</key>
++	<array>
++		<string>UIInterfaceOrientationPortrait</string>
++		<string>UIInterfaceOrientationLandscapeLeft</string>
++		<string>UIInterfaceOrientationLandscapeRight</string>
++	</array>
++	<key>UISupportedInterfaceOrientations~ipad</key>
++	<array>
++		<string>UIInterfaceOrientationPortrait</string>
++		<string>UIInterfaceOrientationPortraitUpsideDown</string>
++		<string>UIInterfaceOrientationLandscapeLeft</string>
++		<string>UIInterfaceOrientationLandscapeRight</string>
++	</array>
++</dict>
++</plist>
+diff --git a/apps/ios/SwiftTransfer/SwiftTransfer.entitlements b/apps/ios/SwiftTransfer/SwiftTransfer.entitlements
+new file mode 100644
+index 0000000..6631ffa
+--- /dev/null
++++ b/apps/ios/SwiftTransfer/SwiftTransfer.entitlements
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++</dict>
++</plist>
+diff --git a/apps/ios/build-device.sh b/apps/ios/build-device.sh
+new file mode 100644
+index 0000000..5335762
+--- /dev/null
++++ b/apps/ios/build-device.sh
+@@ -0,0 +1,63 @@
++#!/bin/bash
++# 2026-12-02: Build a Debug build for the connected physical iPhone and install it.
++# Free Apple ID: run this only after signing in under Xcode -> Settings ->
++# Accounts so a development certificate and provisioning profile exist.
++# Rust slices / XCFramework are reused; if Rust sources changed, run
++# build-mac.sh first to refresh them.
++set -euo pipefail
++cd "$(dirname "$0")/../.."
++OUT="$PWD/apps/ios"
++
++if [[ "$(uname -s)" != Darwin ]]; then
++  echo "This entry requires macOS and full Xcode." >&2
++  exit 1
++fi
++for tool in xcodebuild devicectl; do
++  if ! command -v "$tool" >/dev/null 2>&1; then
++    echo "Missing tool: $tool." >&2
++    exit 1
++  fi
++done
++
++# Reject the run early when there is still no valid signing identity.
++if ! security find-identity -v -p codesigning 2>/dev/null | grep -q '"'; then
++  echo "No valid code-signing identity. Sign in with your Apple ID in" >&2
++  echo "Xcode -> Settings -> Accounts first, then reopen the project so Xcode" >&2
++  echo "creates a development certificate and provisioning profile." >&2
++  exit 1
++fi
++
++# Resolve the connected physical device.
++UDID="${DEVICE_UDID:-}"
++if [[ -z "$UDID" ]]; then
++  UDID="$(xcrun devicectl list devices 2>/dev/null \
++    | awk 'tolower($0) ~ /physical/ && tolower($0) ~ /connected/ {print $3; exit}' \
++    | sed -E 's/[()].*//')"
++fi
++if [[ -z "$UDID" ]]; then
++  echo "No connected physical iPhone found. Connect and trust the device first." >&2
++  exit 1
++fi
++echo "Target device: $UDID"
++
++SCHEME="SwiftTransfer"
++DERIVED="$OUT/.build/DerivedData"
++TEAM_ARGS=()
++if [[ -n "${DEVELOPMENT_TEAM:-}" ]]; then
++  TEAM_ARGS=(DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM")
++fi
++
++xcodebuild -project "$OUT/SwiftTransfer.xcodeproj" -scheme "$SCHEME" \
++  -configuration Debug -sdk iphoneos \
++  -destination "id=$UDID" \
++  -derivedDataPath "$DERIVED" \
++  "${TEAM_ARGS[@]}" build
++
++APP="$(find "$DERIVED/Build/Products/Debug-iphoneos" -maxdepth 1 -name '*.app' -type d | head -1)"
++if [[ -z "$APP" ]]; then
++  echo "Built app bundle not found under $DERIVED/Build/Products/Debug-iphoneos." >&2
++  exit 1
++fi
++echo "Installing: $APP"
++xcrun devicectl device install app --device "$UDID" "$APP"
++echo "Done. Launch $SCHEME on the device."
+diff --git a/apps/ios/build-mac.sh b/apps/ios/build-mac.sh
+index 91d91a6..250ff4e 100644
+--- a/apps/ios/build-mac.sh
++++ b/apps/ios/build-mac.sh
+@@ -49,6 +49,10 @@ xcodebuild -create-xcframework \
+   -library "$OUT/.build/simulator/libswifttransfer_ios.a" -headers "$OUT/Generated" \
+   -output "$OUT/Frameworks/SwiftTransferCore.xcframework"
+ xcodegen generate --spec "$OUT/project.yml" --project "$OUT"
++# Simulator Debug keeps local ad-hoc signing enabled: disabling it leaves the
++# binary without a signing identity/entitlements context, and Keychain writes
++# fail with errSecMissingEntitlement (-34018). Real-device archives still need
++# your own DEVELOPMENT_TEAM and matching provisioning.
+ xcodebuild -project "$OUT/SwiftTransfer.xcodeproj" -scheme SwiftTransfer \
+   -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+-  -derivedDataPath "$OUT/.build/DerivedData" CODE_SIGNING_ALLOWED=NO build
++  -derivedDataPath "$OUT/.build/DerivedData" CODE_SIGNING_ALLOWED=YES build
+diff --git a/apps/ios/project.yml b/apps/ios/project.yml
+index bf2967a..eb5cd07 100644
+--- a/apps/ios/project.yml
++++ b/apps/ios/project.yml
+@@ -1,4 +1,6 @@
+-# 2026-12-01: Define reproducible iPhone and share-extension targets.
++# 2026-12-02: Single main-app target for free-account device signing.
++# The Share Extension and App Group were dropped: free Apple IDs cannot
++# provision application-group entitlements.
+ name: SwiftTransfer
+ options:
+   bundleIdPrefix: app.swifttransfer
+@@ -12,8 +14,6 @@ settings:
+     MARKETING_VERSION: "0.1.0"
+     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+     CODE_SIGN_STYLE: Automatic
+-    # Override both values when signing with your own Apple Developer team.
+-    APP_GROUP: group.app.swifttransfer.shared
+     SWIFT_STRICT_CONCURRENCY: targeted
+ targets:
+   SwiftTransfer:
+@@ -42,7 +42,6 @@ targets:
+         UIFileSharingEnabled: true
+         LSSupportsOpeningDocumentsInPlace: true
+         UILaunchScreen: {}
+-        SharedGroupIdentifier: $(APP_GROUP)
+         UIApplicationSupportsIndirectInputEvents: true
+         UIApplicationSceneManifest:
+           UIApplicationSupportsMultipleScenes: false
+@@ -56,52 +55,17 @@ targets:
+           - UIInterfaceOrientationPortraitUpsideDown
+           - UIInterfaceOrientationLandscapeLeft
+           - UIInterfaceOrientationLandscapeRight
+-    entitlements:
+-      path: SwiftTransfer/SwiftTransfer.entitlements
+-      properties:
+-        com.apple.security.application-groups: ["$(APP_GROUP)"]
+     settings:
+       base:
+         PRODUCT_BUNDLE_IDENTIFIER: app.swifttransfer.ios
+-        SWIFT_INCLUDE_PATHS: ["$(inherited)", "$(SRCROOT)/Generated"]
+-        HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/Generated"]
+         OTHER_LDFLAGS: ["$(inherited)", "-lsqlite3", "-lc++", "-lresolv"]
+     dependencies:
+       - framework: Frameworks/SwiftTransferCore.xcframework
+         embed: false
+       - sdk: Security.framework
+       - sdk: SystemConfiguration.framework
+-      - target: ShareExtension
+-  ShareExtension:
+-    type: app-extension
+-    platform: iOS
+-    sources: [ShareExtension, Shared]
+-    info:
+-      path: ShareExtension/Info.plist
+-      properties:
+-        CFBundleDisplayName: 轻快传
+-        SharedGroupIdentifier: $(APP_GROUP)
+-        NSExtension:
+-          NSExtensionPointIdentifier: com.apple.share-services
+-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+-          NSExtensionAttributes:
+-            NSExtensionActivationRule:
+-              NSExtensionActivationSupportsText: true
+-              NSExtensionActivationSupportsWebURLWithMaxCount: 20
+-              NSExtensionActivationSupportsImageWithMaxCount: 100
+-              NSExtensionActivationSupportsMovieWithMaxCount: 100
+-              NSExtensionActivationSupportsFileWithMaxCount: 100
+-    entitlements:
+-      path: ShareExtension/ShareExtension.entitlements
+-      properties:
+-        com.apple.security.application-groups: ["$(APP_GROUP)"]
+-    settings:
+-      base:
+-        PRODUCT_BUNDLE_IDENTIFIER: app.swifttransfer.ios.share
+-        APPLICATION_EXTENSION_API_ONLY: true
+ schemes:
+   SwiftTransfer:
+     build:
+       targets:
+         SwiftTransfer: all
+-        ShareExtension: all
+diff --git a/crates/cli/src/main.rs b/crates/cli/src/main.rs
+index 7f22883..1807164 100644
+--- a/crates/cli/src/main.rs
++++ b/crates/cli/src/main.rs
+@@ -1,440 +1,442 @@
+-// 2026-12-02: Expose active transfer summaries to the desktop interface.
+-// 2026-12-01: Accept invitation credentials through standard input.
+-// 2026-11-29: Allow receive approval to explicitly trust the sending device.
+-// 2026-11-27: Expose secure invitations and per-file queue controls.
+-// 2026-11-27：通过共享桌面服务接入 Linux 本机 IPC。
+-// 2026-11-19：命令行取消与 Android 一样删除缓存及双端任务记录。
+-// Add service management, explicit approvals and file/text transfer commands.
+-use clap::{Parser, Subcommand, ValueEnum};
+-use std::io::Read;
+-use std::path::{Path, PathBuf};
+-use std::process::ExitCode;
+-use swifttransfer_core::api::{Command, HostSettingsPatch};
+-use swifttransfer_core::{
+-    CoreError, Direction, ErrorCode, HistoryFilter, HostSettings, MAX_TEXT_BYTES, Result, SendDraft,
+-    TaskSource, storage::hash_reader,
+-};
+-#[cfg(windows)]
+-use swifttransfer_ipc::windows as local_ipc;
+-#[cfg(target_os = "linux")]
+-use swifttransfer_ipc::linux as local_ipc;
+-
+-#[derive(Parser)]
+-#[command(
+-    name = "swifttransfer",
+-    version,
+-    about = "Secure local file and text transfer"
+-)]
+-struct Arguments {
+-    /// Use an isolated local service and data directory.
+-    #[arg(long, global = true)]
+-    data_dir: Option<PathBuf>,
+-    #[command(subcommand)]
+-    command: Operation,
+-}
+-
+-#[derive(Clone, Copy, ValueEnum)]
+-enum HistoryDirection {
+-    Send,
+-    Receive,
+-}
+-
+-#[derive(Subcommand)]
+-enum Operation {
+-    /// Start the local background-capable service in this console.
+-    Serve {
+-        #[arg(long)]
+-        name: Option<String>,
+-        #[arg(long)]
+-        port: Option<u16>,
+-        #[arg(long)]
+-        listen_address: Option<String>,
+-        #[arg(long)]
+-        receive_dir: Option<PathBuf>,
+-        /// Automatically accept tasks from trusted devices.
+-        #[arg(long)]
+-        auto_receive: bool,
+-    },
+-    /// Show local service identity and listening port.
+-    Status,
+-    /// List known devices and trust status.
+-    Devices,
+-    /// Restart discovery and return immediately.
+-    Refresh,
+-    /// Add a reachable device without pairing.
+-    Connect {
+-        address: String,
+-    },
+-    /// Create a one-time invitation valid for 120 seconds.
+-    Invite {
+-        /// Explicit reachable IP:port candidates, for example behind a relay.
+-        #[arg(long = "address")]
+-        addresses: Vec<String>,
+-    },
+-    /// Validate an invitation and add its issuer without granting trust.
+-    AcceptInvitation {
+-        #[arg(required_unless_present = "stdin", conflicts_with = "stdin")]
+-        invitation: Option<String>,
+-        #[arg(long)]
+-        stdin: bool,
+-    },
+-    /// Revoke an invitation.
+-    RevokeInvitation {
+-        invitation_id: String,
+-    },
+-    /// List pending receive requests.
+-    Requests,
+-    /// Approve exactly one pending request.
+-    Approve {
+-        request_id: String,
+-        #[arg(long)]
+-        directory: Option<PathBuf>,
+-        #[arg(long)]
+-        trust: bool,
+-    },
+-    Reject {
+-        request_id: String,
+-    },
+-    /// Send text, files, directories, or any combination to a known device.
+-    Send {
+-        #[arg(long)]
+-        peer: String,
+-        #[arg(long, conflicts_with = "text_stdin")]
+-        text: Option<String>,
+-        /// Read the text body from standard input without trimming it.
+-        #[arg(long)]
+-        text_stdin: bool,
+-        files: Vec<PathBuf>,
+-    },
+-    /// List up to three current transfer tasks.
+-    ActiveTasks,
+-    History {
+-        #[arg(long)]
+-        peer: Option<String>,
+-        #[arg(long, value_enum)]
+-        direction: Option<HistoryDirection>,
+-        /// Filter by creation time in Unix milliseconds.
+-        #[arg(long)]
+-        from_millis: Option<i64>,
+-        #[arg(long)]
+-        to_millis: Option<i64>,
+-        #[arg(long, default_value_t = 0)]
+-        offset: u32,
+-        #[arg(long, default_value_t = 50)]
+-        limit: u32,
+-    },
+-    Task {
+-        task_id: String,
+-    },
+-    /// Resume or retry a stopped task using receiver-confirmed chunks.
+-    Resume {
+-        task_id: String,
+-        #[arg(long)]
+-        entry: Option<String>,
+-    },
+-    /// Retry a stopped task using receiver-confirmed chunks.
+-    Retry {
+-        task_id: String,
+-        #[arg(long)]
+-        entry: Option<String>,
+-    },
+-    /// Pause a task while retaining durable progress.
+-    Pause {
+-        task_id: String,
+-        #[arg(long)]
+-        entry: Option<String>,
+-    },
+-    /// Cancel a task and delete partial files, retaining completed files.
+-    Cancel {
+-        task_id: String,
+-        #[arg(long)]
+-        entry: Option<String>,
+-        /// Also delete verified completed receive files for task cancellation.
+-        #[arg(long)]
+-        delete_completed: bool,
+-    },
+-    Entries {
+-        task_id: String,
+-        #[arg(long, default_value_t = 0)]
+-        offset: u32,
+-        #[arg(long, default_value_t = 50)]
+-        limit: u32,
+-    },
+-    Settings,
+-    /// Update host settings without restarting the service.
+-    SetSettings {
+-        #[arg(long)]
+-        name: Option<String>,
+-        #[arg(long)]
+-        receive_dir: Option<PathBuf>,
+-        #[arg(long)]
+-        use_default_destination: Option<bool>,
+-        #[arg(long)]
+-        auto_receive: Option<bool>,
+-    },
+-    /// Show active transfer counters.
+-    Activity,
+-    /// Remove trust without deleting task history or received files.
+-    RevokeTrust {
+-        device_id: String,
+-    },
+-    Events {
+-        #[arg(long, default_value_t = 0)]
+-        after: u64,
+-    },
+-    /// Clear completed/cancelled history and trust, never received files.
+-    ClearHistory {
+-        #[arg(long)]
+-        confirm: bool,
+-    },
+-    /// Compute a local file's SHA-256 using bounded memory.
+-    Hash {
+-        file: PathBuf,
+-    },
+-}
+-
+-async fn execute(arguments: Arguments) -> Result<()> {
+-    if let Operation::Hash { file } = &arguments.command {
+-        let mut reader = swifttransfer_host::files::open_stable_file(file)?;
+-        let (bytes, sha256) = hash_reader(&mut reader)?;
+-        println!(
+-            "{}",
+-            serde_json::json!({ "bytes": bytes, "sha256": sha256 })
+-        );
+-        return Ok(());
+-    }
+-    let directory = match arguments.data_dir {
+-        Some(directory) => directory,
+-        None => swifttransfer_host::application_directory()?,
+-    };
+-    let command = match arguments.command {
+-        Operation::Serve {
+-            name,
+-            port,
+-            listen_address,
+-            receive_dir,
+-            auto_receive,
+-        } => {
+-            #[cfg(windows)]
+-            std::fs::create_dir_all(&directory)?;
+-            #[cfg(target_os = "linux")]
+-            swifttransfer_host::prepare_directory(&directory)?;
+-            let mut settings = load_settings(&directory, name.as_deref())?;
+-            if let Some(name) = name {
+-                settings.device_name = name;
+-            }
+-            if let Some(port) = port {
+-                settings.listen_port = port;
+-            }
+-            if let Some(address) = listen_address {
+-                settings.listen_address = address;
+-            }
+-            if let Some(path) = receive_dir {
+-                settings.default_destination = Some(absolute(&path)?);
+-            }
+-            if auto_receive {
+-                settings.auto_receive_files = true;
+-            }
+-            settings.validate()?;
+-            return swifttransfer_host::service::serve(&directory, settings).await;
+-        }
+-        Operation::Status => Command::Status,
+-        Operation::Devices => Command::Devices,
+-        Operation::Refresh => Command::Refresh,
+-        Operation::Connect { address } => Command::Connect { address },
+-        Operation::Invite { addresses } => Command::CreateInvitation { addresses },
+-        Operation::AcceptInvitation { invitation, stdin } => {
+-            let invitation = if stdin {
+-                let mut bytes = Vec::new();
+-                std::io::stdin().take(16_385).read_to_end(&mut bytes)?;
+-                if bytes.len() > 16_384 {
+-                    return Err(CoreError::new(ErrorCode::LimitExceeded, "Invitation exceeds the size limit."));
+-                }
+-                String::from_utf8(bytes).map_err(|_| {
+-                    CoreError::new(ErrorCode::InvalidInput, "Invitation must contain UTF-8 text.")
+-                })?
+-            } else {
+-                invitation.ok_or_else(|| CoreError::new(ErrorCode::InvalidInput, "Invitation is required."))?
+-            };
+-            Command::AcceptInvitation { invitation }
+-        },
+-        Operation::RevokeInvitation { invitation_id } => Command::RevokeInvitation { invitation_id },
+-        Operation::Requests => Command::Requests,
+-        Operation::Approve {
+-            request_id,
+-            directory,
+-            trust,
+-        } => {
+-            let destination = directory.as_deref().map(absolute).transpose()?;
+-            if trust { Command::ApproveAndTrust { request_id, destination } }
+-            else { Command::Approve { request_id, destination } }
+-        },
+-        Operation::Reject { request_id } => Command::Reject { request_id },
+-        Operation::Send {
+-            peer,
+-            mut text,
+-            text_stdin,
+-            files,
+-        } => {
+-            if text_stdin {
+-                let mut bytes = Vec::new();
+-                std::io::stdin()
+-                    .take((MAX_TEXT_BYTES + 1) as u64)
+-                    .read_to_end(&mut bytes)?;
+-                if bytes.len() > MAX_TEXT_BYTES {
+-                    return Err(CoreError::new(
+-                        ErrorCode::LimitExceeded,
+-                        "Text exceeds the 8 MiB UTF-8 limit.",
+-                    ));
+-                }
+-                text = Some(String::from_utf8(bytes).map_err(|_| {
+-                    CoreError::new(
+-                        ErrorCode::InvalidInput,
+-                        "Standard input must contain UTF-8 text.",
+-                    )
+-                })?);
+-            }
+-            Command::Send(SendDraft {
+-                peer_id: peer,
+-                text,
+-                sources: files
+-                    .iter()
+-                    .map(|path| absolute(path))
+-                    .collect::<Result<_>>()?,
+-                source: TaskSource::default(),
+-            })
+-        }
+-        Operation::ActiveTasks => Command::ActiveTasks,
+-        Operation::History {
+-            peer,
+-            direction,
+-            from_millis,
+-            to_millis,
+-            offset,
+-            limit,
+-        } => {
+-            if from_millis.zip(to_millis).is_some_and(|(from, to)| from > to) {
+-                return Err(CoreError::new(ErrorCode::InvalidInput, "The history start time must not exceed the end time."));
+-            }
+-            Command::History(HistoryFilter {
+-                peer_id: peer,
+-                peer_ids: Vec::new(),
+-                direction: direction.map(|value| match value {
+-                    HistoryDirection::Send => Direction::Send,
+-                    HistoryDirection::Receive => Direction::Receive,
+-                }),
+-                from_millis,
+-                to_millis,
+-                offset,
+-                limit,
+-            })
+-        }
+-        Operation::Task { task_id } => Command::Task { task_id },
+-        Operation::Resume { task_id, entry } => Command::Resume {
+-            task_id,
+-            entry_id: entry,
+-        },
+-        Operation::Retry { task_id, entry } => Command::Retry {
+-            task_id,
+-            entry_id: entry,
+-        },
+-        Operation::Pause { task_id, entry } => Command::Pause {
+-            task_id,
+-            entry_id: entry,
+-        },
+-        Operation::Cancel { task_id, entry, delete_completed } => Command::Cancel {
+-            task_id,
+-            entry_id: entry,
+-            delete_partial: true,
+-            delete_completed,
+-        },
+-        Operation::Entries {
+-            task_id,
+-            offset,
+-            limit,
+-        } => Command::Entries {
+-            task_id,
+-            offset,
+-            limit,
+-        },
+-        Operation::Settings => Command::Settings,
+-        Operation::SetSettings { name, receive_dir, use_default_destination, auto_receive } => {
+-            if name.is_none() && receive_dir.is_none() && use_default_destination.is_none() && auto_receive.is_none() {
+-                return Err(CoreError::new(ErrorCode::InvalidInput, "Specify at least one setting to change."));
+-            }
+-            Command::PatchSettings(HostSettingsPatch {
+-                device_name: name,
+-                default_destination: receive_dir.as_deref().map(absolute).transpose()?,
+-                use_default_destination,
+-                auto_receive_files: auto_receive,
+-            })
+-        }
+-        Operation::Activity => Command::Activity,
+-        Operation::RevokeTrust { device_id } => Command::RevokeTrust { device_id },
+-        Operation::Events { after } => Command::Events { after },
+-        Operation::ClearHistory { confirm } => Command::ClearHistory { confirmed: confirm },
+-        Operation::Hash { .. } => {
+-            return Err(CoreError::new(
+-                ErrorCode::InvalidState,
+-                "Hash command was not dispatched.",
+-            ));
+-        }
+-    };
+-    let response = local_ipc::request(&directory, command).await?;
+-    println!("{}", serde_json::to_string(&response)?);
+-    Ok(())
+-}
+-
+-fn absolute(path: &Path) -> Result<String> {
+-    std::fs::canonicalize(path)?
+-        .into_os_string()
+-        .into_string()
+-        .map_err(|_| {
+-            CoreError::new(
+-                ErrorCode::InvalidInput,
+-                "The selected path is not valid Unicode.",
+-            )
+-        })
+-}
+-
+-fn load_settings(directory: &Path, name: Option<&str>) -> Result<HostSettings> {
+-    match std::fs::read(directory.join("settings.json")) {
+-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(Into::into),
+-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HostSettings {
+-            device_name: if let Some(name) = name {
+-                name.to_owned()
+-            } else { format!(
+-                "{} - {}",
+-                std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).map_err(|_| CoreError::new(
+-                    ErrorCode::InvalidState,
+-                    "Username is unavailable; supply a device name."
+-                ))?,
+-                if cfg!(windows) { "Windows" } else { "Linux" }
+-            ) },
+-            listen_address: "0.0.0.0".into(),
+-            listen_port: 0,
+-            default_destination: None,
+-            use_default_destination: true,
+-            auto_receive_files: false,
+-        }),
+-        Err(error) => Err(error.into()),
+-    }
+-}
+-
+-#[tokio::main]
+-async fn main() -> ExitCode {
+-    match execute(Arguments::parse()).await {
+-        Ok(()) => ExitCode::SUCCESS,
+-        Err(error) => {
+-            eprintln!("{}", serde_json::json!({ "type": "error", "value": &error }));
+-            ExitCode::from(match error.code {
+-                ErrorCode::RequestRejected => 2,
+-                ErrorCode::RequestExpired => 3,
+-                ErrorCode::NetworkUnavailable | ErrorCode::ServiceUnavailable => 4,
+-                ErrorCode::PermissionDenied | ErrorCode::PairingRequired => 5,
+-                ErrorCode::InvalidInput | ErrorCode::EmptyTask | ErrorCode::LimitExceeded => 6,
+-                _ => 1,
+-            })
+-        }
+-    }
+-}
++// 2026-12-02: Expose active transfer summaries to the desktop interface.
++// 2026-12-01: Accept invitation credentials through standard input.
++// 2026-11-29: Allow receive approval to explicitly trust the sending device.
++// 2026-11-27: Expose secure invitations and per-file queue controls.
++// 2026-11-27：通过共享桌面服务接入 Linux 本机 IPC。
++// 2026-11-19：命令行取消与 Android 一样删除缓存及双端任务记录。
++// Add service management, explicit approvals and file/text transfer commands.
++use clap::{Parser, Subcommand, ValueEnum};
++use std::io::Read;
++use std::path::{Path, PathBuf};
++use std::process::ExitCode;
++use swifttransfer_core::api::{Command, HostSettingsPatch};
++use swifttransfer_core::{
++    CoreError, Direction, ErrorCode, HistoryFilter, HostSettings, MAX_TEXT_BYTES, Result, SendDraft,
++    TaskSource, storage::hash_reader,
++};
++#[cfg(windows)]
++use swifttransfer_ipc::windows as local_ipc;
++#[cfg(target_os = "linux")]
++use swifttransfer_ipc::linux as local_ipc;
++#[cfg(target_os = "macos")]
++use swifttransfer_ipc::macos as local_ipc;
++
++#[derive(Parser)]
++#[command(
++    name = "swifttransfer",
++    version,
++    about = "Secure local file and text transfer"
++)]
++struct Arguments {
++    /// Use an isolated local service and data directory.
++    #[arg(long, global = true)]
++    data_dir: Option<PathBuf>,
++    #[command(subcommand)]
++    command: Operation,
++}
++
++#[derive(Clone, Copy, ValueEnum)]
++enum HistoryDirection {
++    Send,
++    Receive,
++}
++
++#[derive(Subcommand)]
++enum Operation {
++    /// Start the local background-capable service in this console.
++    Serve {
++        #[arg(long)]
++        name: Option<String>,
++        #[arg(long)]
++        port: Option<u16>,
++        #[arg(long)]
++        listen_address: Option<String>,
++        #[arg(long)]
++        receive_dir: Option<PathBuf>,
++        /// Automatically accept tasks from trusted devices.
++        #[arg(long)]
++        auto_receive: bool,
++    },
++    /// Show local service identity and listening port.
++    Status,
++    /// List known devices and trust status.
++    Devices,
++    /// Restart discovery and return immediately.
++    Refresh,
++    /// Add a reachable device without pairing.
++    Connect {
++        address: String,
++    },
++    /// Create a one-time invitation valid for 120 seconds.
++    Invite {
++        /// Explicit reachable IP:port candidates, for example behind a relay.
++        #[arg(long = "address")]
++        addresses: Vec<String>,
++    },
++    /// Validate an invitation and add its issuer without granting trust.
++    AcceptInvitation {
++        #[arg(required_unless_present = "stdin", conflicts_with = "stdin")]
++        invitation: Option<String>,
++        #[arg(long)]
++        stdin: bool,
++    },
++    /// Revoke an invitation.
++    RevokeInvitation {
++        invitation_id: String,
++    },
++    /// List pending receive requests.
++    Requests,
++    /// Approve exactly one pending request.
++    Approve {
++        request_id: String,
++        #[arg(long)]
++        directory: Option<PathBuf>,
++        #[arg(long)]
++        trust: bool,
++    },
++    Reject {
++        request_id: String,
++    },
++    /// Send text, files, directories, or any combination to a known device.
++    Send {
++        #[arg(long)]
++        peer: String,
++        #[arg(long, conflicts_with = "text_stdin")]
++        text: Option<String>,
++        /// Read the text body from standard input without trimming it.
++        #[arg(long)]
++        text_stdin: bool,
++        files: Vec<PathBuf>,
++    },
++    /// List up to three current transfer tasks.
++    ActiveTasks,
++    History {
++        #[arg(long)]
++        peer: Option<String>,
++        #[arg(long, value_enum)]
++        direction: Option<HistoryDirection>,
++        /// Filter by creation time in Unix milliseconds.
++        #[arg(long)]
++        from_millis: Option<i64>,
++        #[arg(long)]
++        to_millis: Option<i64>,
++        #[arg(long, default_value_t = 0)]
++        offset: u32,
++        #[arg(long, default_value_t = 50)]
++        limit: u32,
++    },
++    Task {
++        task_id: String,
++    },
++    /// Resume or retry a stopped task using receiver-confirmed chunks.
++    Resume {
++        task_id: String,
++        #[arg(long)]
++        entry: Option<String>,
++    },
++    /// Retry a stopped task using receiver-confirmed chunks.
++    Retry {
++        task_id: String,
++        #[arg(long)]
++        entry: Option<String>,
++    },
++    /// Pause a task while retaining durable progress.
++    Pause {
++        task_id: String,
++        #[arg(long)]
++        entry: Option<String>,
++    },
++    /// Cancel a task and delete partial files, retaining completed files.
++    Cancel {
++        task_id: String,
++        #[arg(long)]
++        entry: Option<String>,
++        /// Also delete verified completed receive files for task cancellation.
++        #[arg(long)]
++        delete_completed: bool,
++    },
++    Entries {
++        task_id: String,
++        #[arg(long, default_value_t = 0)]
++        offset: u32,
++        #[arg(long, default_value_t = 50)]
++        limit: u32,
++    },
++    Settings,
++    /// Update host settings without restarting the service.
++    SetSettings {
++        #[arg(long)]
++        name: Option<String>,
++        #[arg(long)]
++        receive_dir: Option<PathBuf>,
++        #[arg(long)]
++        use_default_destination: Option<bool>,
++        #[arg(long)]
++        auto_receive: Option<bool>,
++    },
++    /// Show active transfer counters.
++    Activity,
++    /// Remove trust without deleting task history or received files.
++    RevokeTrust {
++        device_id: String,
++    },
++    Events {
++        #[arg(long, default_value_t = 0)]
++        after: u64,
++    },
++    /// Clear completed/cancelled history and trust, never received files.
++    ClearHistory {
++        #[arg(long)]
++        confirm: bool,
++    },
++    /// Compute a local file's SHA-256 using bounded memory.
++    Hash {
++        file: PathBuf,
++    },
++}
++
++async fn execute(arguments: Arguments) -> Result<()> {
++    if let Operation::Hash { file } = &arguments.command {
++        let mut reader = swifttransfer_host::files::open_stable_file(file)?;
++        let (bytes, sha256) = hash_reader(&mut reader)?;
++        println!(
++            "{}",
++            serde_json::json!({ "bytes": bytes, "sha256": sha256 })
++        );
++        return Ok(());
++    }
++    let directory = match arguments.data_dir {
++        Some(directory) => directory,
++        None => swifttransfer_host::application_directory()?,
++    };
++    let command = match arguments.command {
++        Operation::Serve {
++            name,
++            port,
++            listen_address,
++            receive_dir,
++            auto_receive,
++        } => {
++            #[cfg(windows)]
++            std::fs::create_dir_all(&directory)?;
++            #[cfg(any(target_os = "linux", target_os = "macos"))]
++            swifttransfer_host::prepare_directory(&directory)?;
++            let mut settings = load_settings(&directory, name.as_deref())?;
++            if let Some(name) = name {
++                settings.device_name = name;
++            }
++            if let Some(port) = port {
++                settings.listen_port = port;
++            }
++            if let Some(address) = listen_address {
++                settings.listen_address = address;
++            }
++            if let Some(path) = receive_dir {
++                settings.default_destination = Some(absolute(&path)?);
++            }
++            if auto_receive {
++                settings.auto_receive_files = true;
++            }
++            settings.validate()?;
++            return swifttransfer_host::service::serve(&directory, settings).await;
++        }
++        Operation::Status => Command::Status,
++        Operation::Devices => Command::Devices,
++        Operation::Refresh => Command::Refresh,
++        Operation::Connect { address } => Command::Connect { address },
++        Operation::Invite { addresses } => Command::CreateInvitation { addresses },
++        Operation::AcceptInvitation { invitation, stdin } => {
++            let invitation = if stdin {
++                let mut bytes = Vec::new();
++                std::io::stdin().take(16_385).read_to_end(&mut bytes)?;
++                if bytes.len() > 16_384 {
++                    return Err(CoreError::new(ErrorCode::LimitExceeded, "Invitation exceeds the size limit."));
++                }
++                String::from_utf8(bytes).map_err(|_| {
++                    CoreError::new(ErrorCode::InvalidInput, "Invitation must contain UTF-8 text.")
++                })?
++            } else {
++                invitation.ok_or_else(|| CoreError::new(ErrorCode::InvalidInput, "Invitation is required."))?
++            };
++            Command::AcceptInvitation { invitation }
++        },
++        Operation::RevokeInvitation { invitation_id } => Command::RevokeInvitation { invitation_id },
++        Operation::Requests => Command::Requests,
++        Operation::Approve {
++            request_id,
++            directory,
++            trust,
++        } => {
++            let destination = directory.as_deref().map(absolute).transpose()?;
++            if trust { Command::ApproveAndTrust { request_id, destination } }
++            else { Command::Approve { request_id, destination } }
++        },
++        Operation::Reject { request_id } => Command::Reject { request_id },
++        Operation::Send {
++            peer,
++            mut text,
++            text_stdin,
++            files,
++        } => {
++            if text_stdin {
++                let mut bytes = Vec::new();
++                std::io::stdin()
++                    .take((MAX_TEXT_BYTES + 1) as u64)
++                    .read_to_end(&mut bytes)?;
++                if bytes.len() > MAX_TEXT_BYTES {
++                    return Err(CoreError::new(
++                        ErrorCode::LimitExceeded,
++                        "Text exceeds the 8 MiB UTF-8 limit.",
++                    ));
++                }
++                text = Some(String::from_utf8(bytes).map_err(|_| {
++                    CoreError::new(
++                        ErrorCode::InvalidInput,
++                        "Standard input must contain UTF-8 text.",
++                    )
++                })?);
++            }
++            Command::Send(SendDraft {
++                peer_id: peer,
++                text,
++                sources: files
++                    .iter()
++                    .map(|path| absolute(path))
++                    .collect::<Result<_>>()?,
++                source: TaskSource::default(),
++            })
++        }
++        Operation::ActiveTasks => Command::ActiveTasks,
++        Operation::History {
++            peer,
++            direction,
++            from_millis,
++            to_millis,
++            offset,
++            limit,
++        } => {
++            if from_millis.zip(to_millis).is_some_and(|(from, to)| from > to) {
++                return Err(CoreError::new(ErrorCode::InvalidInput, "The history start time must not exceed the end time."));
++            }
++            Command::History(HistoryFilter {
++                peer_id: peer,
++                peer_ids: Vec::new(),
++                direction: direction.map(|value| match value {
++                    HistoryDirection::Send => Direction::Send,
++                    HistoryDirection::Receive => Direction::Receive,
++                }),
++                from_millis,
++                to_millis,
++                offset,
++                limit,
++            })
++        }
++        Operation::Task { task_id } => Command::Task { task_id },
++        Operation::Resume { task_id, entry } => Command::Resume {
++            task_id,
++            entry_id: entry,
++        },
++        Operation::Retry { task_id, entry } => Command::Retry {
++            task_id,
++            entry_id: entry,
++        },
++        Operation::Pause { task_id, entry } => Command::Pause {
++            task_id,
++            entry_id: entry,
++        },
++        Operation::Cancel { task_id, entry, delete_completed } => Command::Cancel {
++            task_id,
++            entry_id: entry,
++            delete_partial: true,
++            delete_completed,
++        },
++        Operation::Entries {
++            task_id,
++            offset,
++            limit,
++        } => Command::Entries {
++            task_id,
++            offset,
++            limit,
++        },
++        Operation::Settings => Command::Settings,
++        Operation::SetSettings { name, receive_dir, use_default_destination, auto_receive } => {
++            if name.is_none() && receive_dir.is_none() && use_default_destination.is_none() && auto_receive.is_none() {
++                return Err(CoreError::new(ErrorCode::InvalidInput, "Specify at least one setting to change."));
++            }
++            Command::PatchSettings(HostSettingsPatch {
++                device_name: name,
++                default_destination: receive_dir.as_deref().map(absolute).transpose()?,
++                use_default_destination,
++                auto_receive_files: auto_receive,
++            })
++        }
++        Operation::Activity => Command::Activity,
++        Operation::RevokeTrust { device_id } => Command::RevokeTrust { device_id },
++        Operation::Events { after } => Command::Events { after },
++        Operation::ClearHistory { confirm } => Command::ClearHistory { confirmed: confirm },
++        Operation::Hash { .. } => {
++            return Err(CoreError::new(
++                ErrorCode::InvalidState,
++                "Hash command was not dispatched.",
++            ));
++        }
++    };
++    let response = local_ipc::request(&directory, command).await?;
++    println!("{}", serde_json::to_string(&response)?);
++    Ok(())
++}
++
++fn absolute(path: &Path) -> Result<String> {
++    std::fs::canonicalize(path)?
++        .into_os_string()
++        .into_string()
++        .map_err(|_| {
++            CoreError::new(
++                ErrorCode::InvalidInput,
++                "The selected path is not valid Unicode.",
++            )
++        })
++}
++
++fn load_settings(directory: &Path, name: Option<&str>) -> Result<HostSettings> {
++    match std::fs::read(directory.join("settings.json")) {
++        Ok(bytes) => serde_json::from_slice(&bytes).map_err(Into::into),
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HostSettings {
++            device_name: if let Some(name) = name {
++                name.to_owned()
++            } else { format!(
++                "{} - {}",
++                std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).map_err(|_| CoreError::new(
++                    ErrorCode::InvalidState,
++                    "Username is unavailable; supply a device name."
++                ))?,
++                if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "macOS" } else { "Linux" }
++            ) },
++            listen_address: "0.0.0.0".into(),
++            listen_port: 0,
++            default_destination: None,
++            use_default_destination: true,
++            auto_receive_files: false,
++        }),
++        Err(error) => Err(error.into()),
++    }
++}
++
++#[tokio::main]
++async fn main() -> ExitCode {
++    match execute(Arguments::parse()).await {
++        Ok(()) => ExitCode::SUCCESS,
++        Err(error) => {
++            eprintln!("{}", serde_json::json!({ "type": "error", "value": &error }));
++            ExitCode::from(match error.code {
++                ErrorCode::RequestRejected => 2,
++                ErrorCode::RequestExpired => 3,
++                ErrorCode::NetworkUnavailable | ErrorCode::ServiceUnavailable => 4,
++                ErrorCode::PermissionDenied | ErrorCode::PairingRequired => 5,
++                ErrorCode::InvalidInput | ErrorCode::EmptyTask | ErrorCode::LimitExceeded => 6,
++                _ => 1,
++            })
++        }
++    }
++}
+diff --git a/crates/host/Cargo.toml b/crates/host/Cargo.toml
+index 6cceed3..aa901f2 100644
+--- a/crates/host/Cargo.toml
++++ b/crates/host/Cargo.toml
+@@ -1,28 +1,31 @@
+-[package]
+-name = "swifttransfer-host"
+-version.workspace = true
+-edition.workspace = true
+-rust-version.workspace = true
+-publish.workspace = true
+-
+-[dependencies]
+-swifttransfer-core.workspace = true
+-swifttransfer-ipc.workspace = true
+-serde.workspace = true
+-serde_json.workspace = true
+-tokio.workspace = true
+-mdns-sd.workspace = true
+-zeroize.workspace = true
+-cap-std.workspace = true
+-
+-[target.'cfg(windows)'.dependencies]
+-windows-sys.workspace = true
+-
+-[target.'cfg(target_os = "android")'.dependencies]
+-rustix = { version = "1", features = ["fs"] }
+-
+-[target.'cfg(target_os = "linux")'.dependencies]
+-rustix = { version = "1", features = ["fs", "process"] }
+-
+-[lints]
+-workspace = true
++[package]
++name = "swifttransfer-host"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++publish.workspace = true
++
++[dependencies]
++swifttransfer-core.workspace = true
++swifttransfer-ipc.workspace = true
++serde.workspace = true
++serde_json.workspace = true
++tokio.workspace = true
++mdns-sd.workspace = true
++zeroize.workspace = true
++cap-std.workspace = true
++
++[target.'cfg(windows)'.dependencies]
++windows-sys.workspace = true
++
++[target.'cfg(target_os = "android")'.dependencies]
++rustix = { version = "1", features = ["fs"] }
++
++[target.'cfg(target_os = "linux")'.dependencies]
++rustix = { version = "1", features = ["fs", "process"] }
++
++[target.'cfg(target_os = "macos")'.dependencies]
++libc = "0.2"
++
++[lints]
++workspace = true
+diff --git a/crates/host/src/lib.rs b/crates/host/src/lib.rs
+index 18006c2..3cabf88 100644
+--- a/crates/host/src/lib.rs
++++ b/crates/host/src/lib.rs
+@@ -1,21 +1,20 @@
+-// 2026-11-27：增加 Linux 桌面服务的数据目录和平台入口。
++// 2026-12-02：增加 macOS 桌面服务的数据目录、身份存储和本机 IPC 接入。
+ pub mod destination;
+ pub mod files;
+-#[cfg(any(windows, target_os = "linux"))]
++#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+ pub mod discovery;
+ #[cfg(windows)]
+ pub mod identity;
+ #[cfg(target_os = "linux")]
+ pub mod linux_identity;
+-#[cfg(any(windows, target_os = "linux"))]
++#[cfg(target_os = "macos")]
++pub mod macos_identity;
++#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+ pub mod service;
+ 
+-#[cfg(any(windows, target_os = "linux"))]
+ use std::path::PathBuf;
+-#[cfg(any(windows, target_os = "linux"))]
+ use swifttransfer_core::{CoreError, ErrorCode, Result};
+ 
+-#[cfg(any(windows, target_os = "linux"))]
+ pub fn application_directory() -> Result<PathBuf> {
+     #[cfg(windows)]
+     let root = std::env::var_os("LOCALAPPDATA")
+@@ -28,23 +27,30 @@ pub fn application_directory() -> Result<PathBuf> {
+             CoreError::new(ErrorCode::InvalidState, "HOME is not available.")
+         })?).join(".local").join("share"),
+     };
++    #[cfg(target_os = "macos")]
++    let root = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| {
++        CoreError::new(ErrorCode::InvalidState, "HOME is not available.")
++    })?)
++    .join("Library")
++    .join("Application Support");
+     let directory = PathBuf::from(root).join("SwiftTransfer");
+     #[cfg(windows)]
+     std::fs::create_dir_all(&directory)?;
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "macos"))]
+     prepare_directory(&directory)?;
+     Ok(directory)
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "macos"))]
+ pub fn prepare_directory(directory: &std::path::Path) -> Result<()> {
+     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(directory)?;
+     let metadata = std::fs::symlink_metadata(directory)?;
+-    if !metadata.is_dir()
+-        || metadata.uid() != rustix::process::geteuid().as_raw()
+-        || metadata.mode() & 0o077 != 0
+-    {
++    #[cfg(target_os = "linux")]
++    let uid = rustix::process::geteuid().as_raw();
++    #[cfg(target_os = "macos")]
++    let uid = unsafe { libc::getuid() };
++    if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+         return Err(CoreError::new(
+             ErrorCode::PermissionDenied,
+             "The data directory must belong to the current user and be private.",
+diff --git a/crates/host/src/macos_identity.rs b/crates/host/src/macos_identity.rs
+new file mode 100644
+index 0000000..74160e6
+--- /dev/null
++++ b/crates/host/src/macos_identity.rs
+@@ -0,0 +1,61 @@
++// 2026-12-02：macOS 主机沿用私有身份文件，使用标准 Unix 权限与属主校验。
++use std::io::Write;
++use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
++use std::path::PathBuf;
++use swifttransfer_core::platform::IdentityStore;
++use swifttransfer_core::{CoreError, ErrorCode, Result};
++use zeroize::Zeroizing;
++
++pub struct MacOsIdentityStore {
++    path: PathBuf,
++}
++
++impl MacOsIdentityStore {
++    pub fn new(path: PathBuf) -> Self {
++        Self { path }
++    }
++}
++
++fn current_uid() -> u32 {
++    unsafe { libc::getuid() }
++}
++
++impl IdentityStore for MacOsIdentityStore {
++    fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>> {
++        let metadata = match std::fs::symlink_metadata(&self.path) {
++            Ok(metadata) => metadata,
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
++            Err(error) => return Err(error.into()),
++        };
++        if !metadata.is_file()
++            || metadata.uid() != current_uid()
++            || metadata.mode() & 0o077 != 0
++            || metadata.nlink() != 1
++        {
++            return Err(CoreError::new(ErrorCode::PermissionDenied, "The identity file is not private."));
++        }
++        Ok(Some(Zeroizing::new(std::fs::read(&self.path)?)))
++    }
++
++    fn save(&self, plaintext: &[u8]) -> Result<()> {
++        let temporary = self.path.with_extension("pending");
++        let mut file = std::fs::OpenOptions::new()
++            .write(true)
++            .create_new(true)
++            .mode(0o600)
++            .open(&temporary)?;
++        file.write_all(plaintext)?;
++        file.sync_all()?;
++        drop(file);
++        if self.path.exists() {
++            let _ = std::fs::remove_file(&temporary);
++            return Err(CoreError::new(ErrorCode::PermissionDenied, "The identity file already exists."));
++        }
++        std::fs::rename(&temporary, &self.path)?;
++        std::fs::File::open(self.path.parent().ok_or_else(|| {
++            CoreError::new(ErrorCode::InvalidInput, "Identity path has no parent directory.")
++        })?)?
++        .sync_all()?;
++        Ok(())
++    }
++}
+diff --git a/crates/host/src/service.rs b/crates/host/src/service.rs
+index 004d7ea..63a2995 100644
+--- a/crates/host/src/service.rs
++++ b/crates/host/src/service.rs
+@@ -1,147 +1,151 @@
+-// 2026-11-27：桌面服务管理共享发现和原子设置更新。
+-// 2026-11-27：Linux 与 Windows 共用桌面服务和命令处理。
+-// 2026-11-12：桌面共用命令更新设置时同步落盘，失败则恢复原运行配置。
+-use crate::{destination::LocalDestinations, files::LocalSources};
+-#[cfg(windows)]
+-use crate::identity::WindowsIdentityStore as Identity;
+-#[cfg(target_os = "linux")]
+-use crate::linux_identity::LinuxIdentityStore as Identity;
+-#[cfg(windows)]
+-use swifttransfer_ipc::windows as local_ipc;
+-#[cfg(target_os = "linux")]
+-use swifttransfer_ipc::linux as local_ipc;
+-use std::io::Write;
+-use std::path::Path;
+-use std::sync::Arc;
+-use swifttransfer_core::api::{Command, Response};
+-use swifttransfer_core::platform::PlatformServices;
+-use swifttransfer_core::runtime::Engine;
+-use swifttransfer_core::{HostSettings, Result};
+-use swifttransfer_ipc::{Reply, Request, read_message, validate_version, write_message};
+-use tokio::sync::{Mutex, Semaphore};
+-
+-fn save_settings(directory: &Path, settings: &HostSettings) -> Result<()> {
+-    let bytes = serde_json::to_vec_pretty(settings)?;
+-    let temporary = directory.join("settings.pending");
+-    let mut configuration = std::fs::File::create(&temporary)?;
+-    configuration.write_all(&bytes)?;
+-    configuration.sync_all()?;
+-    drop(configuration);
+-    std::fs::rename(temporary, directory.join("settings.json"))?;
+-    Ok(())
+-}
+-
+-pub async fn serve(directory: &Path, settings: HostSettings) -> Result<()> {
+-    #[cfg(windows)]
+-    std::fs::create_dir_all(directory)?;
+-    #[cfg(target_os = "linux")]
+-    crate::prepare_directory(directory)?;
+-    let mut listener = local_ipc::Listener::bind(directory)?;
+-    let engine = Engine::start(
+-        directory,
+-        settings,
+-        PlatformServices {
+-            source: Arc::new(LocalSources),
+-            destination: Arc::new(LocalDestinations),
+-            identity: Arc::new(Identity::new(directory.join(if cfg!(windows) { "identity.dpapi" } else { "identity.private" }))),
+-        },
+-    )
+-    .await?;
+-    save_settings(directory, &engine.settings()?)?;
+-    let discovery = match crate::discovery::Discovery::start(engine.clone()) {
+-        Ok(discovery) => Some(discovery),
+-        Err(error) => {
+-            eprintln!("{error}");
+-            None
+-        }
+-    };
+-    let discovery = Arc::new(Mutex::new(discovery));
+-    println!("{}", serde_json::to_string(&engine.status()?)?);
+-    let slots = Arc::new(Semaphore::new(2));
+-    let configuration = Arc::new(Mutex::new(()));
+-    loop {
+-        let connection = tokio::select! {
+-            signal = tokio::signal::ctrl_c() => {
+-                signal?;
+-                engine.shutdown()?;
+-                return Ok(());
+-            }
+-            connection = listener.accept() => connection?,
+-        };
+-        let permit = match slots.clone().try_acquire_owned() {
+-            Ok(permit) => permit,
+-            Err(_) => {
+-                eprintln!("LIMIT_EXCEEDED: Too many local management requests.");
+-                drop(connection);
+-                continue;
+-            }
+-        };
+-        let engine = engine.clone();
+-        let configuration = configuration.clone();
+-        let discovery = discovery.clone();
+-        let directory = directory.to_path_buf();
+-        tokio::spawn(async move {
+-            let _permit = permit;
+-            let mut connection = connection;
+-            let result = async {
+-                let request: Request = read_message(&mut connection).await?;
+-                validate_version(request.version)?;
+-                if matches!(&request.command, Command::UpdateSettings(_) | Command::PatchSettings(_)) {
+-                    let _configuration = configuration.lock().await;
+-                    let previous = engine.settings()?;
+-                    let settings = match request.command {
+-                        Command::UpdateSettings(settings) => settings,
+-                        Command::PatchSettings(patch) => {
+-                            let mut settings = previous.clone();
+-                            if let Some(value) = patch.device_name { settings.device_name = value; }
+-                            if let Some(value) = patch.default_destination { settings.default_destination = Some(value); }
+-                            if let Some(value) = patch.use_default_destination { settings.use_default_destination = value; }
+-                            if let Some(value) = patch.auto_receive_files { settings.auto_receive_files = value; }
+-                            settings
+-                        }
+-                        _ => unreachable!(),
+-                    };
+-                    let response = engine.command(Command::UpdateSettings(settings)).await?;
+-                    if let Err(error) = save_settings(&directory, &engine.settings()?) {
+-                        engine.command(Command::UpdateSettings(previous)).await?;
+-                        return Err(error);
+-                    }
+-                    if let Some(discovery) = discovery.lock().await.as_ref() {
+-                        if let Err(error) = discovery.update_name(&engine.status()?) {
+-                            engine.command(Command::UpdateSettings(previous.clone())).await?;
+-                            save_settings(&directory, &previous)?;
+-                            return Err(error);
+-                        }
+-                    }
+-                    Ok(response)
+-                } else if matches!(&request.command, Command::Refresh) {
+-                    let mut discovery = discovery.lock().await;
+-                    if let Some(discovery) = discovery.as_mut() {
+-                        discovery.refresh(engine.clone())?;
+-                    } else {
+-                        *discovery = Some(crate::discovery::Discovery::start(engine.clone())?);
+-                    }
+-                    Ok(Response::Acknowledged)
+-                } else {
+-                    engine.command(request.command).await
+-                }
+-            }
+-            .await;
+-            let response = match result {
+-                Ok(response) => response,
+-                Err(error) => Response::Error(error),
+-            };
+-            if let Err(error) = write_message(
+-                &mut connection,
+-                &Reply {
+-                    version: 1,
+-                    result: response,
+-                },
+-            )
+-            .await
+-            {
+-                eprintln!("{error}");
+-            }
+-        });
+-    }
+-}
++// 2026-11-27：桌面服务管理共享发现和原子设置更新。
++// 2026-11-27：Linux 与 Windows 共用桌面服务和命令处理。
++// 2026-11-12：桌面共用命令更新设置时同步落盘，失败则恢复原运行配置。
++use crate::{destination::LocalDestinations, files::LocalSources};
++#[cfg(windows)]
++use crate::identity::WindowsIdentityStore as Identity;
++#[cfg(target_os = "linux")]
++use crate::linux_identity::LinuxIdentityStore as Identity;
++#[cfg(target_os = "macos")]
++use crate::macos_identity::MacOsIdentityStore as Identity;
++#[cfg(windows)]
++use swifttransfer_ipc::windows as local_ipc;
++#[cfg(target_os = "linux")]
++use swifttransfer_ipc::linux as local_ipc;
++#[cfg(target_os = "macos")]
++use swifttransfer_ipc::macos as local_ipc;
++use std::io::Write;
++use std::path::Path;
++use std::sync::Arc;
++use swifttransfer_core::api::{Command, Response};
++use swifttransfer_core::platform::PlatformServices;
++use swifttransfer_core::runtime::Engine;
++use swifttransfer_core::{HostSettings, Result};
++use swifttransfer_ipc::{Reply, Request, read_message, validate_version, write_message};
++use tokio::sync::{Mutex, Semaphore};
++
++fn save_settings(directory: &Path, settings: &HostSettings) -> Result<()> {
++    let bytes = serde_json::to_vec_pretty(settings)?;
++    let temporary = directory.join("settings.pending");
++    let mut configuration = std::fs::File::create(&temporary)?;
++    configuration.write_all(&bytes)?;
++    configuration.sync_all()?;
++    drop(configuration);
++    std::fs::rename(temporary, directory.join("settings.json"))?;
++    Ok(())
++}
++
++pub async fn serve(directory: &Path, settings: HostSettings) -> Result<()> {
++    #[cfg(windows)]
++    std::fs::create_dir_all(directory)?;
++    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    crate::prepare_directory(directory)?;
++    let mut listener = local_ipc::Listener::bind(directory)?;
++    let engine = Engine::start(
++        directory,
++        settings,
++        PlatformServices {
++            source: Arc::new(LocalSources),
++            destination: Arc::new(LocalDestinations),
++            identity: Arc::new(Identity::new(directory.join(if cfg!(windows) { "identity.dpapi" } else { "identity.private" }))),
++        },
++    )
++    .await?;
++    save_settings(directory, &engine.settings()?)?;
++    let discovery = match crate::discovery::Discovery::start(engine.clone()) {
++        Ok(discovery) => Some(discovery),
++        Err(error) => {
++            eprintln!("{error}");
++            None
++        }
++    };
++    let discovery = Arc::new(Mutex::new(discovery));
++    println!("{}", serde_json::to_string(&engine.status()?)?);
++    let slots = Arc::new(Semaphore::new(2));
++    let configuration = Arc::new(Mutex::new(()));
++    loop {
++        let connection = tokio::select! {
++            signal = tokio::signal::ctrl_c() => {
++                signal?;
++                engine.shutdown()?;
++                return Ok(());
++            }
++            connection = listener.accept() => connection?,
++        };
++        let permit = match slots.clone().try_acquire_owned() {
++            Ok(permit) => permit,
++            Err(_) => {
++                eprintln!("LIMIT_EXCEEDED: Too many local management requests.");
++                drop(connection);
++                continue;
++            }
++        };
++        let engine = engine.clone();
++        let configuration = configuration.clone();
++        let discovery = discovery.clone();
++        let directory = directory.to_path_buf();
++        tokio::spawn(async move {
++            let _permit = permit;
++            let mut connection = connection;
++            let result = async {
++                let request: Request = read_message(&mut connection).await?;
++                validate_version(request.version)?;
++                if matches!(&request.command, Command::UpdateSettings(_) | Command::PatchSettings(_)) {
++                    let _configuration = configuration.lock().await;
++                    let previous = engine.settings()?;
++                    let settings = match request.command {
++                        Command::UpdateSettings(settings) => settings,
++                        Command::PatchSettings(patch) => {
++                            let mut settings = previous.clone();
++                            if let Some(value) = patch.device_name { settings.device_name = value; }
++                            if let Some(value) = patch.default_destination { settings.default_destination = Some(value); }
++                            if let Some(value) = patch.use_default_destination { settings.use_default_destination = value; }
++                            if let Some(value) = patch.auto_receive_files { settings.auto_receive_files = value; }
++                            settings
++                        }
++                        _ => unreachable!(),
++                    };
++                    let response = engine.command(Command::UpdateSettings(settings)).await?;
++                    if let Err(error) = save_settings(&directory, &engine.settings()?) {
++                        engine.command(Command::UpdateSettings(previous)).await?;
++                        return Err(error);
++                    }
++                    if let Some(discovery) = discovery.lock().await.as_ref() {
++                        if let Err(error) = discovery.update_name(&engine.status()?) {
++                            engine.command(Command::UpdateSettings(previous.clone())).await?;
++                            save_settings(&directory, &previous)?;
++                            return Err(error);
++                        }
++                    }
++                    Ok(response)
++                } else if matches!(&request.command, Command::Refresh) {
++                    let mut discovery = discovery.lock().await;
++                    if let Some(discovery) = discovery.as_mut() {
++                        discovery.refresh(engine.clone())?;
++                    } else {
++                        *discovery = Some(crate::discovery::Discovery::start(engine.clone())?);
++                    }
++                    Ok(Response::Acknowledged)
++                } else {
++                    engine.command(request.command).await
++                }
++            }
++            .await;
++            let response = match result {
++                Ok(response) => response,
++                Err(error) => Response::Error(error),
++            };
++            if let Err(error) = write_message(
++                &mut connection,
++                &Reply {
++                    version: 1,
++                    result: response,
++                },
++            )
++            .await
++            {
++                eprintln!("{error}");
++            }
++        });
++    }
++}
+diff --git a/crates/ipc/Cargo.toml b/crates/ipc/Cargo.toml
+index 341dd63..81d0048 100644
+--- a/crates/ipc/Cargo.toml
++++ b/crates/ipc/Cargo.toml
+@@ -1,23 +1,26 @@
+-[package]
+-name = "swifttransfer-ipc"
+-version.workspace = true
+-edition.workspace = true
+-rust-version.workspace = true
+-publish.workspace = true
+-
+-[dependencies]
+-swifttransfer-core.workspace = true
+-serde.workspace = true
+-serde_json.workspace = true
+-tokio.workspace = true
+-sha2.workspace = true
+-hex.workspace = true
+-
+-[target.'cfg(windows)'.dependencies]
+-windows-sys.workspace = true
+-
+-[target.'cfg(target_os = "linux")'.dependencies]
+-rustix = { version = "1", features = ["process"] }
+-
+-[lints]
+-workspace = true
++[package]
++name = "swifttransfer-ipc"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++publish.workspace = true
++
++[dependencies]
++swifttransfer-core.workspace = true
++serde.workspace = true
++serde_json.workspace = true
++tokio.workspace = true
++sha2.workspace = true
++hex.workspace = true
++
++[target.'cfg(windows)'.dependencies]
++windows-sys.workspace = true
++
++[target.'cfg(target_os = "linux")'.dependencies]
++rustix = { version = "1", features = ["process"] }
++
++[target.'cfg(target_os = "macos")'.dependencies]
++libc = "0.2"
++
++[lints]
++workspace = true
+diff --git a/crates/ipc/src/lib.rs b/crates/ipc/src/lib.rs
+index 7f6e8dc..0e5867b 100644
+--- a/crates/ipc/src/lib.rs
++++ b/crates/ipc/src/lib.rs
+@@ -1,76 +1,78 @@
+-// 2026-11-27：增加 Linux 本机服务的 IPC 入口。
+-pub use swifttransfer_core::api::*;
+-
+-#[cfg(windows)]
+-pub mod windows;
+-#[cfg(target_os = "linux")]
+-pub mod linux;
+-
+-use serde::de::DeserializeOwned;
+-use serde::{Deserialize, Serialize};
+-use std::time::Duration;
+-use swifttransfer_core::{CoreError, ErrorCode, Result};
+-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+-
+-const IPC_VERSION: u32 = 1;
+-const MAX_IPC_BYTES: usize = 64 * 1024 * 1024;
+-
+-#[derive(Serialize, Deserialize)]
+-pub struct Request {
+-    pub version: u32,
+-    pub command: Command,
+-}
+-
+-#[derive(Serialize, Deserialize)]
+-pub struct Reply {
+-    pub version: u32,
+-    pub result: Response,
+-}
+-
+-pub async fn read_message<R: AsyncRead + Unpin, T: DeserializeOwned>(reader: &mut R) -> Result<T> {
+-    tokio::time::timeout(Duration::from_secs(30), async {
+-        let length = reader.read_u32().await? as usize;
+-        if length == 0 || length > MAX_IPC_BYTES {
+-            return Err(CoreError::new(
+-                ErrorCode::LimitExceeded,
+-                "Local message exceeds the supported size.",
+-            ));
+-        }
+-        let mut bytes = vec![0_u8; length];
+-        reader.read_exact(&mut bytes).await?;
+-        serde_json::from_slice(&bytes).map_err(Into::into)
+-    })
+-    .await
+-    .map_err(|_| CoreError::new(ErrorCode::ServiceUnavailable, "Local request timed out."))?
+-}
+-
+-pub async fn write_message<W: AsyncWrite + Unpin, T: Serialize>(
+-    writer: &mut W,
+-    value: &T,
+-) -> Result<()> {
+-    let bytes = serde_json::to_vec(value)?;
+-    if bytes.len() > MAX_IPC_BYTES {
+-        return Err(CoreError::new(
+-            ErrorCode::LimitExceeded,
+-            "Local response exceeds the supported size.",
+-        ));
+-    }
+-    tokio::time::timeout(Duration::from_secs(30), async {
+-        writer.write_u32(bytes.len() as u32).await?;
+-        writer.write_all(&bytes).await?;
+-        writer.flush().await
+-    })
+-    .await
+-    .map_err(|_| CoreError::new(ErrorCode::ServiceUnavailable, "Local response timed out."))??;
+-    Ok(())
+-}
+-
+-pub fn validate_version(version: u32) -> Result<()> {
+-    if version != IPC_VERSION {
+-        return Err(CoreError::new(
+-            ErrorCode::ProtocolIncompatible,
+-            "Local client and service versions do not match.",
+-        ));
+-    }
+-    Ok(())
+-}
++// 2026-11-27：增加 Linux 本机服务的 IPC 入口。
++pub use swifttransfer_core::api::*;
++
++#[cfg(windows)]
++pub mod windows;
++#[cfg(target_os = "linux")]
++pub mod linux;
++#[cfg(target_os = "macos")]
++pub mod macos;
++
++use serde::de::DeserializeOwned;
++use serde::{Deserialize, Serialize};
++use std::time::Duration;
++use swifttransfer_core::{CoreError, ErrorCode, Result};
++use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++
++const IPC_VERSION: u32 = 1;
++const MAX_IPC_BYTES: usize = 64 * 1024 * 1024;
++
++#[derive(Serialize, Deserialize)]
++pub struct Request {
++    pub version: u32,
++    pub command: Command,
++}
++
++#[derive(Serialize, Deserialize)]
++pub struct Reply {
++    pub version: u32,
++    pub result: Response,
++}
++
++pub async fn read_message<R: AsyncRead + Unpin, T: DeserializeOwned>(reader: &mut R) -> Result<T> {
++    tokio::time::timeout(Duration::from_secs(30), async {
++        let length = reader.read_u32().await? as usize;
++        if length == 0 || length > MAX_IPC_BYTES {
++            return Err(CoreError::new(
++                ErrorCode::LimitExceeded,
++                "Local message exceeds the supported size.",
++            ));
++        }
++        let mut bytes = vec![0_u8; length];
++        reader.read_exact(&mut bytes).await?;
++        serde_json::from_slice(&bytes).map_err(Into::into)
++    })
++    .await
++    .map_err(|_| CoreError::new(ErrorCode::ServiceUnavailable, "Local request timed out."))?
++}
++
++pub async fn write_message<W: AsyncWrite + Unpin, T: Serialize>(
++    writer: &mut W,
++    value: &T,
++) -> Result<()> {
++    let bytes = serde_json::to_vec(value)?;
++    if bytes.len() > MAX_IPC_BYTES {
++        return Err(CoreError::new(
++            ErrorCode::LimitExceeded,
++            "Local response exceeds the supported size.",
++        ));
++    }
++    tokio::time::timeout(Duration::from_secs(30), async {
++        writer.write_u32(bytes.len() as u32).await?;
++        writer.write_all(&bytes).await?;
++        writer.flush().await
++    })
++    .await
++    .map_err(|_| CoreError::new(ErrorCode::ServiceUnavailable, "Local response timed out."))??;
++    Ok(())
++}
++
++pub fn validate_version(version: u32) -> Result<()> {
++    if version != IPC_VERSION {
++        return Err(CoreError::new(
++            ErrorCode::ProtocolIncompatible,
++            "Local client and service versions do not match.",
++        ));
++    }
++    Ok(())
++}
+diff --git a/crates/ipc/src/macos.rs b/crates/ipc/src/macos.rs
+new file mode 100644
+index 0000000..ddeecad
+--- /dev/null
++++ b/crates/ipc/src/macos.rs
+@@ -0,0 +1,95 @@
++// 2026-12-02：macOS 使用私有数据目录内的文件 socket，并校验对端属于当前账号。
++use crate::*;
++use std::os::unix::io::AsRawFd;
++use std::path::Path;
++use tokio::net::{UnixListener, UnixStream};
++
++fn socket_path(directory: &Path) -> Result<std::path::PathBuf> {
++    let directory = std::fs::canonicalize(directory)?;
++    Ok(directory.join("ipc.sock"))
++}
++
++fn verify_peer(stream: &UnixStream) -> Result<()> {
++    let mut peer_pid: libc::pid_t = 0;
++    let mut length = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
++    let result = unsafe {
++        libc::getsockopt(
++            stream.as_raw_fd(),
++            libc::SOL_LOCAL,
++            libc::LOCAL_PEERPID,
++            (&mut peer_pid) as *mut libc::pid_t as *mut std::ffi::c_void,
++            &mut length,
++        )
++    };
++    if result != 0 {
++        return Err(std::io::Error::last_os_error().into());
++    }
++    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
++    let info_size = std::mem::size_of::<libc::proc_bsdinfo>();
++    let filled = unsafe {
++        libc::proc_pidinfo(
++            peer_pid,
++            libc::PROC_PIDTBSDINFO,
++            0,
++            (&mut info) as *mut libc::proc_bsdinfo as *mut std::ffi::c_void,
++            info_size as libc::c_int,
++        )
++    };
++    if filled <= 0 {
++        return Err(CoreError::new(
++            ErrorCode::PermissionDenied,
++            "The local service peer could not be verified.",
++        ));
++    }
++    if info.pbi_uid != unsafe { libc::getuid() } {
++        return Err(CoreError::new(
++            ErrorCode::PermissionDenied,
++            "The local service peer belongs to another account.",
++        ));
++    }
++    Ok(())
++}
++
++pub struct Listener(UnixListener);
++
++impl Listener {
++    pub fn bind(directory: &Path) -> Result<Self> {
++        let path = socket_path(directory)?;
++        // 复用上次残留的 socket 条目；服务是单实例，残留属于旧进程。
++        let _ = std::fs::remove_file(&path);
++        let listener = std::os::unix::net::UnixListener::bind(&path)?;
++        listener.set_nonblocking(true)?;
++        Ok(Self(UnixListener::from_std(listener)?))
++    }
++
++    pub async fn accept(&mut self) -> Result<UnixStream> {
++        loop {
++            let (stream, _) = self.0.accept().await?;
++            if let Err(error) = verify_peer(&stream) {
++                eprintln!("{error}");
++                continue;
++            }
++            return Ok(stream);
++        }
++    }
++}
++
++pub async fn request(directory: &Path, command: Command) -> Result<Response> {
++    let path = socket_path(directory)?;
++    let client = std::os::unix::net::UnixStream::connect(&path).map_err(|error| {
++        CoreError::new(
++            ErrorCode::ServiceUnavailable,
++            format!("Start the local service first: {error}"),
++        )
++    })?;
++    client.set_nonblocking(true)?;
++    let mut client = UnixStream::from_std(client)?;
++    verify_peer(&client)?;
++    write_message(&mut client, &Request { version: IPC_VERSION, command }).await?;
++    let reply: Reply = read_message(&mut client).await?;
++    validate_version(reply.version)?;
++    match reply.result {
++        Response::Error(error) => Err(error),
++        response => Ok(response),
++    }
++}
+diff --git a/scripts/build-android-host.ps1 b/scripts/build-android-host.ps1
+new file mode 100644
+index 0000000..052fd3d
+--- /dev/null
++++ b/scripts/build-android-host.ps1
+@@ -0,0 +1,82 @@
++# Build the Android APK directly on the local Windows host (no Docker container).
++# Rust: both the host binding generator and the Android dual-ABI native libs use release profile.
++# Output: debug-signed APK, but the bundled Rust native libraries are release-optimized.
++param(
++    [string]$NdkVersion = "27.0.12077973",
++    [switch]$Offline,
++    [switch]$RunLint
++)
++$ErrorActionPreference = "Stop"
++$root = Split-Path -Parent $PSScriptRoot
++$previous = Get-Location
++$originalTarget = $env:CARGO_TARGET_DIR
++$originalOffline = $env:CARGO_NET_OFFLINE
++$originalBuildDir = $env:SWIFTTRANSFER_BUILD_DIR
++
++function Invoke-Cargo([string[]]$CargoArguments) {
++    & cargo @CargoArguments
++    if ($LASTEXITCODE -ne 0) { throw "Cargo failed with exit code $LASTEXITCODE." }
++}
++
++try {
++    Set-Location -LiteralPath $root
++    if (-not $env:ANDROID_HOME) { throw "ANDROID_HOME must point to an installed Android SDK." }
++    if (Test-Path -LiteralPath "$env:USERPROFILE\.rust\bin\cargo.exe") {
++        $env:PATH = "$env:USERPROFILE\.rust\bin;$env:PATH"
++    }
++    $ndk = Join-Path $env:ANDROID_HOME "ndk\$NdkVersion\toolchains\llvm\prebuilt\windows-x86_64\bin"
++    if (-not (Test-Path -LiteralPath $ndk)) { throw "Install Android NDK $NdkVersion before building." }
++
++    # Remove stale generated bindings and native libs so old artifacts cannot enter the APK.
++    $gen = Join-Path $root "apps\android\app\src\generated\java"
++    $jni = Join-Path $root "apps\android\app\src\main\jniLibs"
++    if (Test-Path -LiteralPath $gen) { Remove-Item -LiteralPath $gen -Recurse -Force }
++    if (Test-Path -LiteralPath $jni) { Remove-Item -LiteralPath $jni -Recurse -Force }
++
++    $flags = @("--locked")
++    if ($Offline) { $flags += "--offline" }
++
++    # 1) Host release: build the Android library (Windows cdylib) and the UniFFI binding generator.
++    $env:CARGO_TARGET_DIR = Join-Path $root "target"
++    Invoke-Cargo (@("build", "--release", "-p", "swifttransfer-android", "-p", "swifttransfer-bindgen") + $flags)
++
++    # 2) Generate Kotlin bindings from the host cdylib.
++    $env:CARGO_NET_OFFLINE = "true"
++    $bindgen = Join-Path $root "target\release\swifttransfer-bindgen.exe"
++    $hostLib = Join-Path $root "target\release\swifttransfer_android.dll"
++    & $bindgen generate --library $hostLib --language kotlin --metadata-no-deps --no-format --out-dir $gen
++    if ($LASTEXITCODE -ne 0) { throw "Kotlin binding generation failed." }
++    $env:CARGO_NET_OFFLINE = $originalOffline
++
++    # 3) NDK release cross-compile for arm64-v8a / x86_64.
++    $env:CC_aarch64_linux_android = "$ndk\aarch64-linux-android26-clang.cmd"
++    $env:AR_aarch64_linux_android = "$ndk\llvm-ar.exe"
++    $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndk\aarch64-linux-android26-clang.cmd"
++    $env:CC_x86_64_linux_android = "$ndk\x86_64-linux-android26-clang.cmd"
++    $env:AR_x86_64_linux_android = "$ndk\llvm-ar.exe"
++    $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = "$ndk\x86_64-linux-android26-clang.cmd"
++    $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = "-Clink-arg=-Wl,-z,max-page-size=16384"
++    $env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = "-Clink-arg=-Wl,-z,max-page-size=16384"
++    $env:CARGO_TARGET_DIR = Join-Path $root "target\android"
++    Invoke-Cargo (@("build", "--release", "-p", "swifttransfer-android",
++        "--target", "aarch64-linux-android", "--target", "x86_64-linux-android") + $flags)
++
++    foreach ($pair in @(@("aarch64-linux-android", "arm64-v8a"), @("x86_64-linux-android", "x86_64"))) {
++        $destination = Join-Path $root "apps\android\app\src\main\jniLibs\$($pair[1])"
++        New-Item -ItemType Directory -Force -Path $destination | Out-Null
++        Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\$($pair[0])\release\libswifttransfer_android.so" -Destination $destination
++    }
++
++    # 4) Gradle: package the debug APK (native libs are release).
++    $env:SWIFTTRANSFER_BUILD_DIR = Join-Path $env:LOCALAPPDATA 'SwiftTransferBuild'
++    $gradleArguments = @("-p", ".\apps\android", ":app:assembleDebug", "--console", "plain")
++    if ($Offline) { $gradleArguments += "--offline" }
++    if ($RunLint) { $gradleArguments += ":app:lintDebug" }
++    & (Join-Path $root "apps\android\gradlew.bat") @gradleArguments
++    if ($LASTEXITCODE -ne 0) { throw "Android build failed with exit code $LASTEXITCODE." }
++} finally {
++    $env:CARGO_TARGET_DIR = $originalTarget
++    $env:CARGO_NET_OFFLINE = $originalOffline
++    $env:SWIFTTRANSFER_BUILD_DIR = $originalBuildDir
++    Set-Location -LiteralPath $previous
++}
+-- 
+2.54.0 (Apple Git-157)
+
