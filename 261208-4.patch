@@ -1,0 +1,1353 @@
+From 5b861d67ea9a91cde0f7594d236944357118a36d Mon Sep 17 00:00:00 2001
+From: Jackson <gzwjq@foxmail.com>
+Date: Tue, 8 Dec 2026 22:43:37 +0800
+Subject: [PATCH] =?UTF-8?q?=E5=AE=8C=E5=96=84=E8=B7=A8=E7=AB=AF=E5=8F=91?=
+ =?UTF-8?q?=E7=8E=B0=E4=B8=8E=E6=8E=A5=E6=94=B6=E4=BD=93=E9=AA=8C=EF=BC=8C?=
+ =?UTF-8?q?=E4=BF=AE=E5=A4=8D=20Mac=20mDNS=20=E5=8F=91=E5=B8=83=E9=80=89?=
+ =?UTF-8?q?=E9=94=99=E7=BD=91=E5=8D=A1?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 桌面/iOS 默认下载目录对齐系统 Downloads/SwiftTransfer 按月归档，重名按下划线两位递增
+- iOS 设备名读取系统本机名；加固 Bonjour 浏览自愈、解析看门狗与诊断日志
+- Mac host 显式枚举物理局域网网卡发布 IPv4，排除回环/链路本地与虚拟网桥隧道接口，不再由 mDNS 库自动选到 UTM 网桥地址
+---
+ Cargo.lock                                    |  13 ++
+ apps/desktop/README.md                        |  12 +-
+ apps/desktop/lib/main.dart                    | 157 +++++++++++-------
+ .../lib/receive_confirmation_dialog.dart      |  46 ++---
+ apps/desktop/lib/transfer_service.dart        |  29 ++++
+ .../macos/Runner/MainFlutterWindow.swift      |  37 +++++
+ apps/desktop/pubspec.lock                     |  26 ++-
+ apps/ios/SwiftTransfer/FilesStore.swift       |  13 +-
+ apps/ios/SwiftTransfer/HistoryPage.swift      |   3 +-
+ apps/ios/SwiftTransfer/InformationPages.swift |   5 +-
+ apps/ios/SwiftTransfer/LocalDiscovery.swift   | 131 ++++++++++++---
+ apps/ios/SwiftTransfer/MediaPickerPage.swift  |  15 +-
+ apps/ios/SwiftTransfer/SwiftTransferApp.swift |  47 +++---
+ .../SwiftTransfer/TransferRepository.swift    |  53 +++++-
+ apps/ios/build-device.sh                      |   2 +-
+ crates/cli/src/main.rs                        |  10 +-
+ crates/core/src/storage.rs                    |   8 +-
+ crates/host/Cargo.toml                        |   2 +
+ crates/host/src/destination.rs                |  14 +-
+ crates/host/src/discovery.rs                  |  38 ++++-
+ 20 files changed, 479 insertions(+), 182 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 5c44163..56b45ac 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -779,6 +779,15 @@ dependencies = [
+  "autocfg",
+ ]
+ 
++[[package]]
++name = "num_threads"
++version = "0.1.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
++dependencies = [
++ "libc",
++]
++
+ [[package]]
+ name = "oid-registry"
+ version = "0.8.1"
+@@ -1416,6 +1425,7 @@ name = "swifttransfer-host"
+ version = "0.1.0"
+ dependencies = [
+  "cap-std",
++ "if-addrs",
+  "libc",
+  "mdns-sd",
+  "rustix",
+@@ -1423,6 +1433,7 @@ dependencies = [
+  "serde_json",
+  "swifttransfer-core",
+  "swifttransfer-ipc",
++ "time",
+  "tokio",
+  "windows-sys 0.61.2",
+  "zeroize",
+@@ -1539,7 +1550,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+ dependencies = [
+  "deranged",
++ "libc",
+  "num-conv",
++ "num_threads",
+  "powerfmt",
+  "serde_core",
+  "time-core",
+diff --git a/apps/desktop/README.md b/apps/desktop/README.md
+index c9d1755..93da477 100644
+--- a/apps/desktop/README.md
++++ b/apps/desktop/README.md
+@@ -44,9 +44,8 @@ isolated receiver, including mixed text and files and matching file hashes; that
+ predates the new client and does not verify it. A previous macOS arm64 build
+ verified service startup and IPC queries, also before the new client. Native
+ choosers, Windows integration and the new architecture require end-to-end
+-verification. macOS still needs universal binaries, a native file/directory
+-chooser, and review of sandbox entitlements, signing and detached-service
+-cleanup.
++verification. macOS still needs universal binaries and review of sandbox
++entitlements, signing and detached-service cleanup.
+ 
+ The home page shows current transfers independently of history filters; the
+ history page provides access to all records.
+@@ -66,9 +65,10 @@ Invitations are sensitive, single-use credentials. The manual connection dialog
+ shows a QR code and the service's local IP addresses and ports, without
+ displaying or copying the credential itself. The dialog also supports copying a
+ local address and connecting to a peer by address. Desktop QR scanning and
+-manual invitation-link entry are not included. Native file
+-selection on macOS and the remaining prototype pages and
+-interactions are not implemented. Online feedback is unavailable until a
++manual invitation-link entry are not included. macOS now provides a native
++file and directory chooser through the `swifttransfer/file_picker` channel;
++the remaining prototype pages and interactions are not implemented. Online
++feedback is unavailable until a
+ feedback endpoint and its authentication and upload contract are provided. The
+ interface is not yet visually equivalent to the prototype.
+ 
+diff --git a/apps/desktop/lib/main.dart b/apps/desktop/lib/main.dart
+index 218e7e7..96e224f 100644
+--- a/apps/desktop/lib/main.dart
++++ b/apps/desktop/lib/main.dart
+@@ -190,7 +190,15 @@ class _DesktopPageState extends State<DesktopPage> {
+   bool _pendingReload = false;
+   bool _pendingRefresh = false;
+   Timer? _reloadTimer;
++  Timer? _pollTimer;
+   StreamSubscription<DesktopObservation>? _observation;
++
++  static const _terminalStates = {
++    'completed',
++    'cancelled',
++    'failed',
++    'partial',
++  };
+   int _connectionGeneration = 0;
+   bool _disconnected = false;
+   Map<String, TransferActivity> activity = {};
+@@ -213,6 +221,7 @@ class _DesktopPageState extends State<DesktopPage> {
+     super.initState();
+     service = widget.service ?? DesktopService();
+     reload();
++    _pollTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollIfBusy());
+     _observation = service.observe().listen(
+       observe,
+       onError: (Object error) => observationDisconnected(),
+@@ -223,6 +232,7 @@ class _DesktopPageState extends State<DesktopPage> {
+   @override
+   void dispose() {
+     _reloadTimer?.cancel();
++    _pollTimer?.cancel();
+     unawaited(_observation?.cancel());
+     devicesScrollController.dispose();
+     trustedDeviceSnapshot.dispose();
+@@ -274,6 +284,15 @@ class _DesktopPageState extends State<DesktopPage> {
+     });
+   }
+ 
++  void _pollIfBusy() {
++    if (!mounted || _disconnected) return;
++    final busy = [
++      ...history,
++      ...activeTasks,
++    ].any((task) => !_terminalStates.contains(task.state));
++    if (busy) scheduleReload();
++  }
++
+   Future<void> reload({bool refresh = false, bool silent = false}) async {
+     if (!mounted || _disconnected) return;
+     if (_inFlight) {
+@@ -445,8 +464,9 @@ class _DesktopPageState extends State<DesktopPage> {
+             useDefaultDestination:
+                 settings?.useDefaultDestination == true &&
+                 settings?.destination != null,
++            initialDirectory: settings?.destination ?? '',
+             directoryField: (onChanged) => DirectoryField(
+-              initialValue: '',
++              initialValue: settings?.destination ?? '',
+               label:
+                   settings?.useDefaultDestination == true &&
+                       settings?.destination != null
+@@ -1359,17 +1379,14 @@ class _DesktopPageState extends State<DesktopPage> {
+                                       crossAxisAlignment:
+                                           WrapCrossAlignment.center,
+                                       children: [
+-                                        for (final endpoint in device.endpoints)
+-                                          SizedBox(
+-                                            width: double.infinity,
+-                                            child: Text(
+-                                              endpoint,
+-                                              softWrap: true,
+-                                              style: const TextStyle(
+-                                                color: Color(0xff334155),
+-                                                fontSize: 11,
+-                                                fontWeight: FontWeight.w600,
+-                                              ),
++                                        if (device.preferredEndpoint != null)
++                                          Text(
++                                            device.preferredEndpoint!,
++                                            softWrap: true,
++                                            style: const TextStyle(
++                                              color: Color(0xff334155),
++                                              fontSize: 11,
++                                              fontWeight: FontWeight.w600,
+                                             ),
+                                           ),
+                                         Container(
+@@ -1649,36 +1666,43 @@ class _DesktopPageState extends State<DesktopPage> {
+                                   fontSize: 11,
+                                 ),
+                               ),
+-                              if (task.discoveredBytes > 0 &&
+-                                  !task.scanning) ...[
+-                                const SizedBox(height: 6),
+-                                Row(
+-                                  children: [
+-                                    Expanded(
+-                                      child: Text(
+-                                        '已确认 ${formatBytes(task.confirmedBytes)} / ${formatBytes(task.discoveredBytes)}',
++                              if (!const {
++                                'completed',
++                                'cancelled',
++                                'failed',
++                                'partial',
++                              }.contains(task.state)) ...[
++                                if (task.discoveredBytes > 0) ...[
++                                  const SizedBox(height: 6),
++                                  Row(
++                                    children: [
++                                      Expanded(
++                                        child: Text(
++                                          '已确认 ${formatBytes(task.confirmedBytes)} / ${formatBytes(task.discoveredBytes)}',
++                                          style: const TextStyle(
++                                            color: muted,
++                                            fontSize: 11,
++                                          ),
++                                        ),
++                                      ),
++                                      Text(
++                                        '${(100 * task.confirmedBytes / task.discoveredBytes).floor().clamp(0, 100)}%',
+                                         style: const TextStyle(
+-                                          color: muted,
++                                          color: green,
+                                           fontSize: 11,
++                                          fontWeight: FontWeight.bold,
+                                         ),
+                                       ),
+-                                    ),
+-                                    Text(
+-                                      '${(100 * task.confirmedBytes / task.discoveredBytes).floor().clamp(0, 100)}%',
+-                                      style: const TextStyle(
+-                                        color: green,
+-                                        fontSize: 11,
+-                                        fontWeight: FontWeight.bold,
+-                                      ),
+-                                    ),
+-                                  ],
+-                                ),
++                                    ],
++                                  ),
++                                ],
+                                 const SizedBox(height: 6),
+                                 LinearProgressIndicator(
+-                                  value:
+-                                      (task.confirmedBytes /
++                                  value: task.discoveredBytes > 0
++                                      ? (task.confirmedBytes /
+                                               task.discoveredBytes)
+-                                          .clamp(0.0, 1.0),
++                                          .clamp(0.0, 1.0)
++                                      : null,
+                                   minHeight: 6,
+                                   borderRadius: BorderRadius.circular(8),
+                                 ),
+@@ -2072,38 +2096,47 @@ class _DesktopPageState extends State<DesktopPage> {
+                         '${activityLabel(activity[task.id]?.total, task.state)}${task.scanning ? ' · 已发现容量尚未确认' : ''}',
+                         style: const TextStyle(color: muted, fontSize: 11),
+                       ),
+-                      if (task.discoveredBytes > 0 && !task.scanning) ...[
++                      if (!const {
++                        'completed',
++                        'cancelled',
++                        'failed',
++                        'partial',
++                      }.contains(task.state)) ...[
+                         const SizedBox(height: 12),
+                         LinearProgressIndicator(
+-                          value: (task.confirmedBytes / task.discoveredBytes)
+-                              .clamp(0.0, 1.0),
++                          value: task.discoveredBytes > 0
++                              ? (task.confirmedBytes / task.discoveredBytes)
++                                  .clamp(0.0, 1.0)
++                              : null,
+                           minHeight: 6,
+                           color: stateColor(task.state),
+                           backgroundColor: const Color(0xffd0dce5),
+                           borderRadius: BorderRadius.circular(8),
+                         ),
+-                        const SizedBox(height: 5),
+-                        Wrap(
+-                          spacing: 12,
+-                          runSpacing: 4,
+-                          children: [
+-                            Text(
+-                              '已确认 ${formatBytes(task.confirmedBytes)} / ${formatBytes(task.discoveredBytes)}',
+-                              style: const TextStyle(
+-                                color: muted,
+-                                fontSize: 11,
++                        if (task.discoveredBytes > 0) ...[
++                          const SizedBox(height: 5),
++                          Wrap(
++                            spacing: 12,
++                            runSpacing: 4,
++                            children: [
++                              Text(
++                                '已确认 ${formatBytes(task.confirmedBytes)} / ${formatBytes(task.discoveredBytes)}',
++                                style: const TextStyle(
++                                  color: muted,
++                                  fontSize: 11,
++                                ),
+                               ),
+-                            ),
+-                            Text(
+-                              '${(100 * task.confirmedBytes / task.discoveredBytes).floor().clamp(0, 100)}%',
+-                              style: TextStyle(
+-                                color: stateColor(task.state),
+-                                fontSize: 11,
+-                                fontWeight: FontWeight.bold,
++                              Text(
++                                '${(100 * task.confirmedBytes / task.discoveredBytes).floor().clamp(0, 100)}%',
++                                style: TextStyle(
++                                  color: stateColor(task.state),
++                                  fontSize: 11,
++                                  fontWeight: FontWeight.bold,
++                                ),
+                               ),
+-                            ),
+-                          ],
+-                        ),
++                            ],
++                          ),
++                        ],
+                       ],
+                     ],
+                   ),
+@@ -4702,9 +4735,9 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
+                                     crossAxisAlignment:
+                                         WrapCrossAlignment.center,
+                                     children: [
+-                                      if (device.endpoints.isNotEmpty)
++                                      if (device.preferredEndpoint != null)
+                                         Text(
+-                                          device.endpoints.first,
++                                          device.preferredEndpoint!,
+                                           style: const TextStyle(
+                                             fontSize: 11,
+                                             fontWeight: FontWeight.w600,
+@@ -6143,7 +6176,7 @@ class _TransferDetailsDialogState extends State<TransferDetailsDialog> {
+ 
+   Widget taskProgress(TransferDetails task) {
+     final total = task.discoveredBytes;
+-    final progress = !task.scanning && total > 0
++    final progress = total > 0
+         ? (task.confirmedBytes / total).clamp(0.0, 1.0)
+         : null;
+     final emptyCompleted =
+@@ -6184,7 +6217,7 @@ class _TransferDetailsDialogState extends State<TransferDetailsDialog> {
+           ],
+         ),
+         const SizedBox(height: 8),
+-        if (progress != null) ...[
++        if (!emptyCompleted) ...[
+           LinearProgressIndicator(
+             value: progress,
+             backgroundColor: const Color(0xffd5dee7),
+diff --git a/apps/desktop/lib/receive_confirmation_dialog.dart b/apps/desktop/lib/receive_confirmation_dialog.dart
+index f18550b..a175f6a 100644
+--- a/apps/desktop/lib/receive_confirmation_dialog.dart
++++ b/apps/desktop/lib/receive_confirmation_dialog.dart
+@@ -21,12 +21,14 @@ class ReceiveConfirmationDialog extends StatefulWidget {
+     required this.directoryField,
+     required this.useDefaultDestination,
+     required this.sidebarWidth,
++    required this.initialDirectory,
+   });
+ 
+   final ReceiveRequest request;
+   final Widget Function(ValueChanged<String> onChanged) directoryField;
+   final bool useDefaultDestination;
+   final double sidebarWidth;
++  final String initialDirectory;
+ 
+   @override
+   State<ReceiveConfirmationDialog> createState() =>
+@@ -67,6 +69,7 @@ class _ReceiveConfirmationDialogState extends State<ReceiveConfirmationDialog> {
+   @override
+   void initState() {
+     super.initState();
++    directory = widget.initialDirectory;
+     timer = Timer.periodic(const Duration(seconds: 1), (_) {
+       if (mounted) setState(() {});
+       if (remainingMilliseconds <= 0) timer?.cancel();
+@@ -272,30 +275,35 @@ class _ReceiveConfirmationDialogState extends State<ReceiveConfirmationDialog> {
+                 Container(
+                   width: double.infinity,
+                   padding: const EdgeInsets.all(10),
++                  constraints: const BoxConstraints(maxHeight: 260),
+                   decoration: BoxDecoration(
+                     color: const Color(0xffe8eef6),
+                     borderRadius: BorderRadius.circular(16),
+                     boxShadow: insetShadow,
+                   ),
+-                  child: Column(
+-                    children: [
+-                      if (request.hasText)
+-                        _contentRow(Icons.text_snippet_outlined, '文字'),
+-                      for (final source in request.sources)
+-                        _contentRow(
+-                          source.directory
+-                              ? Icons.folder_outlined
+-                              : Icons.insert_drive_file_outlined,
+-                          source.name,
+-                          detail:
+-                              '${source.directory ? '目录' : '文件'} · ${source.size == null ? '大小未知' : _formatBytes(source.size!)}',
+-                        ),
+-                      if (request.hasFiles && request.sources.isEmpty)
+-                        _contentRow(
+-                          Icons.info_outline,
+-                          '对方未提供文件清单，无法预览文件名称、类型和大小。',
+-                        ),
+-                    ],
++                  child: Scrollbar(
++                    child: ListView(
++                      shrinkWrap: true,
++                      padding: EdgeInsets.zero,
++                      children: [
++                        if (request.hasText)
++                          _contentRow(Icons.text_snippet_outlined, '文字'),
++                        for (final source in request.sources)
++                          _contentRow(
++                            source.directory
++                                ? Icons.folder_outlined
++                                : Icons.insert_drive_file_outlined,
++                            source.name,
++                            detail:
++                                '${source.directory ? '目录' : '文件'} · ${source.size == null ? '大小未知' : _formatBytes(source.size!)}',
++                          ),
++                        if (request.hasFiles && request.sources.isEmpty)
++                          _contentRow(
++                            Icons.info_outline,
++                            '对方未提供文件清单，无法预览文件名称、类型和大小。',
++                          ),
++                      ],
++                    ),
+                   ),
+                 ),
+               ],
+diff --git a/apps/desktop/lib/transfer_service.dart b/apps/desktop/lib/transfer_service.dart
+index 6d139f5..e3eb6e1 100644
+--- a/apps/desktop/lib/transfer_service.dart
++++ b/apps/desktop/lib/transfer_service.dart
+@@ -36,6 +36,35 @@ class Device {
+   final bool online;
+   final bool trusted;
+ 
++  /// Single address shown on the device card: a routable IPv4 first, then a
++  /// global IPv6, falling back to the first advertised endpoint.
++  String? get preferredEndpoint {
++    if (endpoints.isEmpty) return null;
++    String? ipv4;
++    String? ipv6Global;
++    for (final endpoint in endpoints) {
++      final host = _endpointHost(endpoint);
++      if (host == null) continue;
++      if (host.contains(':')) {
++        if (!host.toLowerCase().startsWith('fe80') && ipv6Global == null) {
++          ipv6Global = endpoint;
++        }
++      } else if (ipv4 == null) {
++        ipv4 = endpoint;
++      }
++    }
++    return ipv4 ?? ipv6Global ?? endpoints.first;
++  }
++
++  static String? _endpointHost(String endpoint) {
++    if (endpoint.startsWith('[')) {
++      final close = endpoint.indexOf(']');
++      return close > 1 ? endpoint.substring(1, close) : null;
++    }
++    final colon = endpoint.lastIndexOf(':');
++    return colon > 0 ? endpoint.substring(0, colon) : endpoint;
++  }
++
+   factory Device.fromJson(Map<String, dynamic> json) {
+     final endpoints = json['endpoints'];
+     if (endpoints is! List || endpoints.any((value) => value is! String)) {
+diff --git a/apps/desktop/macos/Runner/MainFlutterWindow.swift b/apps/desktop/macos/Runner/MainFlutterWindow.swift
+index 3cc05eb..d698f58 100644
+--- a/apps/desktop/macos/Runner/MainFlutterWindow.swift
++++ b/apps/desktop/macos/Runner/MainFlutterWindow.swift
+@@ -10,6 +10,43 @@ class MainFlutterWindow: NSWindow {
+ 
+     RegisterGeneratedPlugins(registry: flutterViewController)
+ 
++    registerFilePicker(on: flutterViewController)
++
+     super.awakeFromNib()
+   }
++
++  private func registerFilePicker(on controller: FlutterViewController) {
++    let messenger = controller.engine.binaryMessenger
++    let channel = FlutterMethodChannel(
++      name: "swifttransfer/file_picker",
++      binaryMessenger: messenger)
++    channel.setMethodCallHandler { call, result in
++      switch call.method {
++      case "selectFiles":
++        Self.pick(directories: false, result: result)
++      case "selectDirectory":
++        Self.pick(directories: true, result: result)
++      default:
++        result(FlutterMethodNotImplemented)
++      }
++    }
++  }
++
++  private static func pick(directories: Bool, result: @escaping FlutterResult) {
++    let panel = NSOpenPanel()
++    panel.canChooseFiles = !directories
++    panel.canChooseDirectories = directories
++    panel.allowsMultipleSelection = !directories
++    panel.canCreateDirectories = false
++    panel.resolvesAliases = true
++    panel.title = directories ? "选择目录" : "选择文件"
++
++    let response = panel.runModal()
++    guard response == .OK else {
++      // Cancelled: return null so the Dart side treats it as no selection.
++      result(nil)
++      return
++    }
++    result(panel.urls.compactMap { $0.path })
++  }
+ }
+diff --git a/apps/desktop/pubspec.lock b/apps/desktop/pubspec.lock
+index 6ee3c14..25fcdae 100644
+--- a/apps/desktop/pubspec.lock
++++ b/apps/desktop/pubspec.lock
+@@ -13,10 +13,10 @@ packages:
+     dependency: transitive
+     description:
+       name: characters
+-      sha256: f71061c654a3380576a52b451dd5532377954cf9dbd272a78fc8479606670803
++      sha256: faf38497bda5ead2a8c7615f4f7939df04333478bf32e4173fcb06d428b5716b
+       url: "https://pub.dev"
+     source: hosted
+-    version: "1.4.0"
++    version: "1.4.1"
+   collection:
+     dependency: transitive
+     description:
+@@ -67,22 +67,30 @@ packages:
+     description: flutter
+     source: sdk
+     version: "0.0.0"
++  listen:
++    dependency: transitive
++    description:
++      name: listen
++      sha256: "47501a08016a43fcad79252439d723f50f14f88fa7bfd8a177e0a417e5c9e1f2"
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.0.1"
+   material_color_utilities:
+     dependency: transitive
+     description:
+       name: material_color_utilities
+-      sha256: f7142bb1154231d7ea5f96bc7bde4bda2a0945d2806bb11670e30b850d56bdec
++      sha256: "9c337007e82b1889149c82ed242ed1cb24a66044e30979c44912381e9be4c48b"
+       url: "https://pub.dev"
+     source: hosted
+-    version: "0.11.1"
++    version: "0.13.0"
+   meta:
+     dependency: transitive
+     description:
+       name: meta
+-      sha256: e3641ec5d63ebf0d9b41bd43201a66e3fc79a65db5f61fc181f04cd27aab950c
++      sha256: "307249ce4ff29d58a18e97f6345f539382eb9c9c29ecda628900f31de0443dd9"
+       url: "https://pub.dev"
+     source: hosted
+-    version: "1.16.0"
++    version: "1.19.0"
+   petitparser:
+     dependency: transitive
+     description:
+@@ -124,10 +132,10 @@ packages:
+     dependency: transitive
+     description:
+       name: vector_math
+-      sha256: d530bd74fea330e6e364cda7a85019c434070188383e1cd8d9777ee586914c5b
++      sha256: fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc
+       url: "https://pub.dev"
+     source: hosted
+-    version: "2.2.0"
++    version: "2.4.4"
+   web:
+     dependency: transitive
+     description:
+@@ -145,5 +153,5 @@ packages:
+     source: hosted
+     version: "6.6.1"
+ sdks:
+-  dart: ">=3.9.2 <4.0.0"
++  dart: ">=3.13.0-0 <4.0.0"
+   flutter: ">=3.7.0"
+diff --git a/apps/ios/SwiftTransfer/FilesStore.swift b/apps/ios/SwiftTransfer/FilesStore.swift
+index 57804af..360e51e 100644
+--- a/apps/ios/SwiftTransfer/FilesStore.swift
++++ b/apps/ios/SwiftTransfer/FilesStore.swift
+@@ -39,7 +39,14 @@ final class FilesStore: FilesPublisher, @unchecked Sendable {
+         let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                       appropriateFor: nil, create: true)
+         root = support.appendingPathComponent("SwiftTransfer", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+-        documents = try manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
++        let downloads: URL
++        do {
++            downloads = try manager.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
++        } catch {
++            downloads = try manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
++        }
++        documents = downloads.appendingPathComponent("SwiftTransfer", isDirectory: true)
++        try manager.createDirectory(at: documents, withIntermediateDirectories: true)
+         for folder in ["", "received", "sources", "drafts", "core"] {
+             try manager.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+         }
+@@ -70,7 +77,7 @@ final class FilesStore: FilesPublisher, @unchecked Sendable {
+ 
+     var destinationDescription: String {
+         lock.lock(); defer { lock.unlock() }
+-        return destinationIssue ?? selected?.path ?? "文件 / 我的 iPhone / 轻快传 / SwiftTransfer / yyyyMM"
++        return destinationIssue ?? selected?.path ?? "下载 / SwiftTransfer / yyyyMM"
+     }
+ 
+     func validateDestination() throws {
+@@ -124,7 +131,7 @@ final class FilesStore: FilesPublisher, @unchecked Sendable {
+             formatter.locale = Locale(identifier: "en_US_POSIX")
+             formatter.dateFormat = "yyyyMM"
+             let monthName = journal.months[ref.root] ?? formatter.string(from: Date())
+-            let base = selected ?? documents.appendingPathComponent("SwiftTransfer", isDirectory: true)
++            let base = selected ?? documents
+             var parent = base.appendingPathComponent(monthName, isDirectory: true)
+             for component in ref.components.dropLast() {
+                 parent.appendPathComponent(try SharedInbox.safeName(component), isDirectory: true)
+diff --git a/apps/ios/SwiftTransfer/HistoryPage.swift b/apps/ios/SwiftTransfer/HistoryPage.swift
+index 2cfa6b3..f446e34 100644
+--- a/apps/ios/SwiftTransfer/HistoryPage.swift
++++ b/apps/ios/SwiftTransfer/HistoryPage.swift
+@@ -6,12 +6,13 @@ import ImageIO
+ 
+ struct HistoryPage: View {
+     @EnvironmentObject private var repository: TransferRepository
++    @Environment(\.dismiss) private var dismiss
+     @State private var compact = false
+     @State private var grid = true
+     @State private var filtering = false
+     let detail: (TransferTask) -> Void
+     var body: some View {
+-        ClientPage(title: "记录") {
++        ClientPage(title: "记录", back: { dismiss() }) {
+             HStack(spacing: 10) {
+                 ActionButton(title: repository.peerFilter.isEmpty ? "全部设备" : "设备 (\(repository.peerFilter.count))",
+                              icon: "line.3.horizontal.decrease") { filtering = true }
+diff --git a/apps/ios/SwiftTransfer/InformationPages.swift b/apps/ios/SwiftTransfer/InformationPages.swift
+index 692d4cc..687cb29 100644
+--- a/apps/ios/SwiftTransfer/InformationPages.swift
++++ b/apps/ios/SwiftTransfer/InformationPages.swift
+@@ -9,11 +9,12 @@ private enum MoreRoute: String, Hashable {
+ 
+ struct MorePage: View {
+     @EnvironmentObject private var repository: TransferRepository
++    @Environment(\.dismiss) private var dismiss
+     @State private var rename = false
+     @State private var name = ""
+     var body: some View {
+         NavigationStack {
+-            ClientPage(title: "更多") {
++            ClientPage(title: "更多", back: { dismiss() }) {
+                 ScrollView {
+                     VStack(spacing: 16) {
+                         HStack(spacing: 14) {
+@@ -261,7 +262,7 @@ struct GuidePage: View {
+         ("有时自动断开连接？", "iOS 不提供 Android 前台服务式常驻。保持应用在前台；中断后等待重连，主动暂停的任务须手动继续。"),
+         ("连接速度慢？", "速率与无线信号、存储、来源下载和校验有关。传输条可含未校验字节，蓝色校验条只表示已确认内容。"),
+         ("启动 VPN 后无法连接？", "检查 VPN 是否阻止本地网络访问；仅在安全策略允许的情况下使用可达的局域网。"),
+-        ("文件保存在哪里？", "默认位于“文件 / 我的 iPhone / 轻快传 / SwiftTransfer / yyyyMM”。设置中可更换授权目录。同名文件追加 01、02，不覆盖原文件。"),
++        ("文件保存在哪里？", "默认位于下载目录下的“SwiftTransfer / yyyyMM”。设置中可更换授权目录。同名文件追加 01、02，不覆盖原文件。"),
+         ("如何恢复传输？", "在记录中打开原任务，选择继续或重试。取消会清理未完成片段，已完成文件默认保留。分享只支持可访问的已完成普通文件。")
+     ]
+     var body: some View {
+diff --git a/apps/ios/SwiftTransfer/LocalDiscovery.swift b/apps/ios/SwiftTransfer/LocalDiscovery.swift
+index 3cf5c40..daddaed 100644
+--- a/apps/ios/SwiftTransfer/LocalDiscovery.swift
++++ b/apps/ios/SwiftTransfer/LocalDiscovery.swift
+@@ -10,9 +10,14 @@ final class LocalDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
+     private var publication: NetService?
+     private var services: [String: NetService] = [:]
+     private var identities: [String: String] = [:]
++    private var retrying = Set<String>()
++    private var resolveWatchdog: [String: Task<Void, Never>] = [:]
+     private let monitor = NWPathMonitor()
+     private let monitorQueue = DispatchQueue(label: "app.swifttransfer.network")
+     private var ownId = ""
++    private var lastPathSignature: String?
++    private var browseRetries = 0
++    private var browsing = false
+     private let found: (String) -> Void
+     private let resolved: (String, String, String, String, String) -> Void
+     private let lost: (String, String?) -> Void
+@@ -30,11 +35,29 @@ final class LocalDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
+     func start(_ status: ServiceStatus) {
+         ownId = status.deviceId
+         publish(status)
+-        browser.searchForServices(ofType: "_swifttransfer._tcp.", inDomain: "local.")
+-        monitor.pathUpdateHandler = { [weak self] _ in Task { @MainActor in self?.changed() } }
++        browser.includesPeerToPeer = false
++        startBrowse()
++        monitor.pathUpdateHandler = { [weak self] path in Task { @MainActor in self?.handlePath(path) } }
+         monitor.start(queue: monitorQueue)
+     }
+ 
++    private func startBrowse() {
++        browsing = true
++        browser.searchForServices(ofType: "_swifttransfer._tcp.", inDomain: "local.")
++    }
++
++    private func handlePath(_ path: NWPath) {
++        var types: [String] = []
++        if path.usesInterfaceType(.wifi) { types.append("wifi") }
++        if path.usesInterfaceType(.cellular) { types.append("cell") }
++        if path.usesInterfaceType(.wiredEthernet) { types.append("eth") }
++        if path.usesInterfaceType(.loopback) { types.append("loop") }
++        let signature = "\(path.status == .satisfied):\(types.joined(separator: ","))"
++        guard signature != lastPathSignature else { return }
++        lastPathSignature = signature
++        changed()
++    }
++
+     func publish(_ status: ServiceStatus) {
+         publication?.stop()
+         let service = NetService(domain: "local.", type: "_swifttransfer._tcp.",
+@@ -51,55 +74,112 @@ final class LocalDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
+     func refresh() {
+         browser.stop()
+         for (name, service) in services { service.stop(); lost(name, identities[name]) }
+-        services.removeAll(); identities.removeAll()
+-        browser.searchForServices(ofType: "_swifttransfer._tcp.", inDomain: "local.")
++        services.removeAll(); identities.removeAll(); retrying.removeAll()
++        for task in resolveWatchdog.values { task.cancel() }
++        resolveWatchdog.removeAll()
++        browseRetries = 0
++        startBrowse()
+     }
+ 
+     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+         guard !service.name.hasPrefix("SwiftTransfer-\(ownId.prefix(12))") else { return }
++        browseRetries = 0
++        let isNew = services[service.name] == nil
+         services[service.name] = service
+         service.delegate = self
+         found(service.name)
++        if isNew { beginResolve(service) }
++    }
++
++    private func beginResolve(_ service: NetService) {
++        resolveWatchdog[service.name]?.cancel()
+         service.resolve(withTimeout: 5)
++        let name = service.name
++        resolveWatchdog[name] = Task { [weak self, weak service] in
++            try? await Task.sleep(for: .seconds(6))
++            guard let self, let service, self.services[service.name] === service else { return }
++            Logger(subsystem: "app.swifttransfer", category: "discovery")
++                .warning("Resolve watchdog: \(name) still unresolved, retrying.")
++            self.retry(service)
++        }
++    }
++
++    private func cancelWatchdog(_ name: String) {
++        resolveWatchdog[name]?.cancel()
++        resolveWatchdog.removeValue(forKey: name)
+     }
+ 
+     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
++        cancelWatchdog(service.name)
+         services.removeValue(forKey: service.name)?.stop()
+         lost(service.name, identities.removeValue(forKey: service.name))
+     }
+ 
+     func netServiceDidResolveAddress(_ sender: NetService) {
+-        guard services[sender.name] === sender, let data = sender.txtRecordData() else { return }
+-        let txt = NetService.dictionary(fromTXTRecord: data)
+-        guard let idData = txt["id"], let id = String(data: idData, encoding: .utf8), id != ownId else { return }
++        guard services[sender.name] === sender else { return }
++        cancelWatchdog(sender.name)
++        let txt = sender.txtRecordData().map { NetService.dictionary(fromTXTRecord: $0) } ?? [:]
++        guard let idData = txt["id"], let id = String(data: idData, encoding: .utf8), !id.isEmpty else {
++            Logger(subsystem: "app.swifttransfer", category: "discovery").warning("Resolve \(sender.name): missing id TXT record.")
++            retry(sender); return
++        }
++        guard id != ownId else { return }
+         let name = txt["name"].flatMap { String(data: $0, encoding: .utf8) } ?? sender.name
+         let platform = txt["platform"].flatMap { String(data: $0, encoding: .utf8) } ?? "设备"
+-        let addresses = (sender.addresses ?? []).compactMap { data -> String? in
+-            data.withUnsafeBytes { bytes in
+-                guard let base = bytes.baseAddress, bytes.count >= MemoryLayout<sockaddr>.size else { return nil }
+-                let address = base.assumingMemoryBound(to: sockaddr.self)
+-                guard address.pointee.sa_family == sa_family_t(AF_INET) else { return nil }
+-                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+-                guard getnameinfo(address, socklen_t(data.count), &host, socklen_t(host.count),
+-                                  nil, 0, NI_NUMERICHOST) == 0 else { return nil }
+-                return "\(String(cString: host)):\(sender.port)"
+-            }
++        guard let address = endpoint(for: sender) else {
++            Logger(subsystem: "app.swifttransfer", category: "discovery").warning("Resolve \(sender.name): no usable address, count=\(sender.addresses?.count ?? 0).")
++            retry(sender); return
+         }
+-        guard let address = addresses.first, sender.port > 0 else { retry(sender); return }
+         identities[sender.name] = id
+         resolved(sender.name, id, name, platform, address)
+     }
+ 
++    private func endpoint(for sender: NetService) -> String? {
++        guard let addresses = sender.addresses, sender.port > 0 else { return nil }
++        var v4: String?
++        var v6: String?
++        for data in addresses {
++            data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
++                guard let base = bytes.baseAddress, bytes.count >= MemoryLayout<sockaddr>.size else { return }
++                let sa = base.assumingMemoryBound(to: sockaddr.self)
++                if sa.pointee.sa_family == AF_INET {
++                    var addr = sockaddr_in()
++                    memcpy(&addr, base, MemoryLayout<sockaddr_in>.size)
++                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
++                    guard inet_ntop(AF_INET, &addr.sin_addr, &host, socklen_t(NI_MAXHOST)) != nil else { return }
++                    let ip = String(cString: host)
++                    if !ip.isEmpty { v4 = "\(ip):\(sender.port)" }
++                } else if sa.pointee.sa_family == AF_INET6 {
++                    var addr6 = sockaddr_in6()
++                    memcpy(&addr6, base, MemoryLayout<sockaddr_in6>.size)
++                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
++                    guard inet_ntop(AF_INET6, &addr6.sin6_addr, &host, socklen_t(NI_MAXHOST)) != nil else { return }
++                    let ip = String(cString: host)
++                    guard !ip.isEmpty else { return }
++                    if addr6.sin6_scope_id != 0 {
++                        v6 = "[\(ip)%\(addr6.sin6_scope_id)]:\(sender.port)"
++                    } else {
++                        v6 = "[\(ip)]:\(sender.port)"
++                    }
++                }
++            }
++        }
++        return v4 ?? v6
++    }
++
+     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+         Logger(subsystem: "app.swifttransfer", category: "discovery").warning("Bonjour resolution failed: \(errorDict.description, privacy: .public)")
++        cancelWatchdog(sender.name)
+         retry(sender)
+     }
+ 
+     private func retry(_ service: NetService) {
++        guard retrying.insert(service.name).inserted else { return }
+         Task { [weak self, weak service] in
+             try? await Task.sleep(for: .seconds(5))
+             guard !Task.isCancelled, let self, let service, self.services[service.name] === service else { return }
+-            service.resolve(withTimeout: 5)
++            self.retrying.remove(service.name)
++            self.beginResolve(service)
+         }
+     }
+ 
+@@ -107,6 +187,17 @@ final class LocalDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
+         failure("本机发现服务注册失败（\(errorDict)），仍可手动添加。")
+     }
+     func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+-        failure("附近设备搜索失败（\(errorDict)），请检查本地网络权限。")
++        let code = errorDict["NSNetServicesErrorCode"]?.intValue ?? 0
++        Logger(subsystem: "app.swifttransfer", category: "discovery").warning("Bonjour browse failed code=\(code, privacy: .public)")
++        browsing = false
++        if browseRetries < 3 {
++            browseRetries += 1
++            Task { [weak self] in
++                try? await Task.sleep(for: .seconds(3))
++                guard let self, !self.browsing else { return }
++                self.startBrowse()
++            }
++        }
++        failure("附近设备搜索失败（错误 \(code)）。请确认两台设备在同一 Wi-Fi，并在系统设置 → 隐私与安全 → 本地网络中允许本应用。")
+     }
+ }
+diff --git a/apps/ios/SwiftTransfer/MediaPickerPage.swift b/apps/ios/SwiftTransfer/MediaPickerPage.swift
+index a47d7e7..a749995 100644
+--- a/apps/ios/SwiftTransfer/MediaPickerPage.swift
++++ b/apps/ios/SwiftTransfer/MediaPickerPage.swift
+@@ -65,8 +65,7 @@ struct MediaPickerPage: View {
+     @StateObject private var library = PhotoLibraryModel()
+     @State private var selected: [String: PHAsset] = [:]
+     @State private var category = "全部"
+-    @State private var grouping = "全部"
+-    @State private var search = ""
++    @State private var grouping = "日"
+     @State private var album: PhotoLibraryModel.Album?
+     @State private var showingAlbums = false
+     @State private var importing = false
+@@ -78,11 +77,9 @@ struct MediaPickerPage: View {
+                         .font(.system(size: 12, weight: .semibold))
+                     Spacer()
+                     Picker("日期视图", selection: $grouping) {
+-                        Text("全部").tag("全部"); Text("日").tag("日"); Text("月").tag("月")
++                        Text("按日").tag("日"); Text("按月").tag("月")
+                     }.pickerStyle(.segmented).frame(maxWidth: 160)
+                 }
+-                TextField("搜索文件名", text: $search).font(.system(size: 13))
+-                    .padding(12).ceramic(inset: true, radius: 14)
+                 Picker("媒体类型", selection: $category) {
+                     Text("全部").tag("全部"); Text("图片").tag("图片"); Text("视频").tag("视频")
+                 }.pickerStyle(.segmented)
+@@ -110,7 +107,7 @@ struct MediaPickerPage: View {
+                 LazyVStack(alignment: .leading, spacing: 16) {
+                     if library.loading { ProgressView("读取授权媒体…") }
+                     ForEach(groups, id: \.title) { group in
+-                        if grouping != "全部" { Text(group.title).font(.system(size: 13, weight: .bold)) }
++                        Text(group.title).font(.system(size: 13, weight: .bold))
+                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 12)], spacing: 14) {
+                             ForEach(group.assets, id: \.localIdentifier) { asset in
+                                 Button {
+@@ -137,7 +134,7 @@ struct MediaPickerPage: View {
+                         }
+                     }
+                     if visible.isEmpty && !library.loading && library.error == nil {
+-                        EmptyCard(title: "没有符合条件的媒体", subtitle: "可切换相簿、类型或搜索条件；其他已选内容仍保留。")
++                        EmptyCard(title: "没有符合条件的媒体", subtitle: "可切换相簿或类型；其他已选内容仍保留。")
+                     }
+                 }.padding(20)
+             }
+@@ -167,13 +164,11 @@ struct MediaPickerPage: View {
+     }
+     private var visible: [PHAsset] {
+         library.assets.filter {
+-            (category == "全部" || (category == "图片" ? $0.mediaType == .image : $0.mediaType == .video)) &&
+-                (search.isEmpty || library.name($0).localizedCaseInsensitiveContains(search))
++            category == "全部" || (category == "图片" ? $0.mediaType == .image : $0.mediaType == .video)
+         }
+     }
+     private struct AssetGroup { let title: String; let assets: [PHAsset] }
+     private var groups: [AssetGroup] {
+-        if grouping == "全部" { return [AssetGroup(title: "全部", assets: visible)] }
+         let formatter = DateFormatter()
+         formatter.dateFormat = grouping == "月" ? "yyyy-MM" : "yyyy-MM-dd"
+         let dictionary = Dictionary(grouping: visible) { asset in
+diff --git a/apps/ios/SwiftTransfer/SwiftTransferApp.swift b/apps/ios/SwiftTransfer/SwiftTransferApp.swift
+index a883c24..3b5d7cb 100644
+--- a/apps/ios/SwiftTransfer/SwiftTransferApp.swift
++++ b/apps/ios/SwiftTransfer/SwiftTransferApp.swift
+@@ -22,33 +22,21 @@ struct SwiftTransferApp: App {
+ }
+ 
+ private enum RootPanel: String, Identifiable {
+-    case send, invite, detail, receive, scan
++    case send, invite, detail, receive, scan, history, more
+     var id: String { rawValue }
+ }
+ 
+ struct RootView: View {
+     @EnvironmentObject private var repository: TransferRepository
+-    @State private var tab = 0
+     @State private var panel: RootPanel?
+     @State private var request: PendingRequest?
+     @State private var announcedRequests: Set<String> = []
+     var body: some View {
+-        VStack(spacing: 0) {
+-            Group {
+-                if tab == 0 { HomePage(send: choose, invite: { panel = .invite }, scan: { panel = .scan },
+-                                       history: { tab = 1 }, more: { tab = 2 }, detail: showTask, receive: {
+-                                           request = repository.requests.first
+-                                           panel = .receive
+-                                       }) }
+-                else if tab == 1 { HistoryPage(detail: showTask) }
+-                else { MorePage() }
+-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+-            HStack(spacing: 12) {
+-                tabButton("首页", "house", 0)
+-                tabButton("记录", "clock.arrow.circlepath", 1)
+-                tabButton("更多", "slider.horizontal.3", 2)
+-            }.padding(12).ceramic(radius: 28).padding(.horizontal, 26).padding(.vertical, 10)
+-        }
++        HomePage(send: choose, invite: { panel = .invite }, scan: { panel = .scan },
++                 history: { panel = .history }, more: { panel = .more }, detail: showTask, receive: {
++                     request = repository.requests.first
++                     panel = .receive
++                 })
+         .background(Ceramic.background.ignoresSafeArea())
+         .sheet(item: $panel, onDismiss: {
+             repository.selectTask(nil)
+@@ -61,6 +49,8 @@ struct RootView: View {
+             case .scan: ScanPage()
+             case .receive:
+                 if let request { ReceivePage(request: request) }
++            case .history: HistoryPage(detail: showTask)
++            case .more: MorePage()
+             }
+         }
+         .onChange(of: repository.requests.map(\.id)) { _, _ in presentRequest() }
+@@ -68,14 +58,6 @@ struct RootView: View {
+             if open { panel = .send; repository.openSharedDraft = false }
+         }
+     }
+-    private func tabButton(_ title: String, _ icon: String, _ value: Int) -> some View {
+-        Button { tab = value } label: {
+-            Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold))
+-                .frame(maxWidth: .infinity).padding(.vertical, 12)
+-                .foregroundStyle(tab == value ? Ceramic.deepGreen : Ceramic.secondary)
+-                .background(tab == value ? Ceramic.green.opacity(0.12) : .clear, in: Capsule())
+-        }.buttonStyle(.plain).accessibilityAddTraits(tab == value ? .isSelected : [])
+-    }
+     private func choose(_ device: Device) {
+         repository.editDraft { $0.peerId = device.id }
+         panel = .send
+@@ -118,6 +100,19 @@ struct HomePage: View {
+                     RoundButton(icon: "line.3.horizontal", label: "更多选项", color: Ceramic.coral, action: more)
+                 }.padding(.top, 16)
+                 ClientMessages().padding(.horizontal, -20)
++                if repository.discoveryBlocked {
++                    VStack(alignment: .leading, spacing: 10) {
++                        Text("附近设备搜索受限").font(.system(size: 14, weight: .bold))
++                        Text("可能是未允许本应用访问本地网络，或当前网络不可达。可先重试；若仍失败，请在系统设置中开启本地网络权限。")
++                            .font(.system(size: 12)).foregroundStyle(Ceramic.secondary).lineSpacing(4)
++                        HStack {
++                            ActionButton(title: "打开设置", icon: "gearshape") {
++                                openApplicationSettings(repository: repository)
++                            }
++                            ActionButton(title: "重试", icon: "arrow.clockwise", action: repository.refresh)
++                        }
++                    }.padding(16).ceramic()
++                }
+                 VStack(alignment: .leading, spacing: 6) {
+                     Text("让分享，简单一点。").font(.system(size: 24, weight: .heavy))
+                     Text("同一网络，选一台设备，传文件或文字，不经过云端。")
+diff --git a/apps/ios/SwiftTransfer/TransferRepository.swift b/apps/ios/SwiftTransfer/TransferRepository.swift
+index bf871e2..a0bcff6 100644
+--- a/apps/ios/SwiftTransfer/TransferRepository.swift
++++ b/apps/ios/SwiftTransfer/TransferRepository.swift
+@@ -21,6 +21,7 @@ final class TransferRepository: ObservableObject {
+         }
+     }
+     @Published private(set) var unresolved: Set<String> = []
++    @Published private(set) var discoveryBlocked = false
+     @Published private(set) var requests: [PendingRequest] = []
+     @Published private(set) var history: [TransferTask] = []
+     @Published private(set) var historyDevices: [String: String] = [:]
+@@ -52,6 +53,8 @@ final class TransferRepository: ObservableObject {
+     private var identityIssues: Set<String> = []
+     private var probeFailures: [String: Int] = [:]
+     private var nextProbeAt: [String: Date] = [:]
++    private var probeInFlight = Set<String>()
++    private var discoveredOnline: [String: Bool] = [:]
+     private var probeGeneration = 0
+     private var snapshotRequested = false
+     private var deviceUpdates = 0
+@@ -77,11 +80,19 @@ final class TransferRepository: ObservableObject {
+             let store = try await Task.detached { try FilesStore() }.value
+             files = store
+             let prefURL = store.root.appendingPathComponent("preferences.json")
++            let fallback = "\(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")-\(UUID().uuidString.prefix(4).lowercased())"
++            let systemName = UIDevice.current.name
++                .trimmingCharacters(in: .whitespacesAndNewlines)
++                .components(separatedBy: .newlines).joined(separator: " ")
++            let resolvedName = Self.sanitizedDeviceName(systemName.isEmpty ? fallback : systemName, fallback: fallback)
+             if FileManager.default.fileExists(atPath: prefURL.path) {
+                 preferences = try JSONDecoder().decode(ClientPreferences.self, from: Data(contentsOf: prefURL))
++                if Self.isLegacyRandomName(preferences.deviceName) {
++                    preferences.deviceName = resolvedName
++                    try savePreferences()
++                }
+             } else {
+-                // iOS 16+ normally exposes only a generic system name without a special entitlement.
+-                preferences = ClientPreferences(deviceName: "\(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")-\(UUID().uuidString.prefix(4).lowercased())")
++                preferences = ClientPreferences(deviceName: resolvedName)
+                 try savePreferences()
+             }
+             let draftURL = store.root.appendingPathComponent("draft.json")
+@@ -105,17 +116,20 @@ final class TransferRepository: ObservableObject {
+             try await snapshot()
+             let discovery = LocalDiscovery(
+                 found: { [weak self] name in
+-                    self?.unresolved.insert(name)
+-                    self?.invalidateSnapshot()
++                    guard let self else { return }
++                    self.unresolved.insert(name)
++                    self.discoveryBlocked = false
++                    self.invalidateSnapshot()
+                 },
+                 resolved: { [weak self] service, id, name, platform, endpoint in
+                     guard let self else { return }
++                    self.unresolved.remove(service)
+                     let previousEndpoint = self.discoveredEndpoints[id] ?? self.peers.first(where: { $0.id == id })?.endpoints.first
+                     self.discoveredEndpoints[id] = endpoint
++                    discoveredOnline[id] = true
+                     if previousEndpoint != endpoint { self.invalidateReachability(id: id) }
+                     self.updateDevices("更新发现设备") {
+                         try await self.client?.discovered(id: id, name: name, platform: platform, endpoint: endpoint)
+-                        self.unresolved.remove(service)
+                     }
+                 },
+                 lost: { [weak self] service, id in
+@@ -123,12 +137,17 @@ final class TransferRepository: ObservableObject {
+                     self.unresolved.remove(service)
+                     if let id {
+                         self.discoveredEndpoints.removeValue(forKey: id)
++                        self.discoveredOnline[id] = false
+                         self.invalidateReachability(id: id)
+                         self.updateDevices("更新设备离线") { try await self.client?.lost(id: id) }
+                     } else { self.invalidateSnapshot() }
+                 },
+                 changed: { [weak self] in self?.networkChanged() },
+-                failure: { [weak self] message in self?.report(message) })
++                failure: { [weak self] message in
++                    guard let self else { return }
++                    self.discoveryBlocked = true
++                    self.report(message)
++                })
+             self.discovery = discovery
+             if let status { discovery.start(status) }
+             destination = store.destinationDescription
+@@ -222,10 +241,12 @@ final class TransferRepository: ObservableObject {
+             let candidates = devices.filter { device in
+                 guard let endpoint = device.endpoints.first else { return false }
+                 let key = device.id + "|" + endpoint
+-                return now >= (nextProbeAt[key] ?? .distantPast)
++                return now >= (nextProbeAt[key] ?? .distantPast) && !probeInFlight.contains(key)
+             }
+             for offset in stride(from: 0, to: candidates.count, by: 2) {
+                 let batch = Array(candidates[offset..<min(offset + 2, candidates.count)])
++                let batchKeys = batch.map { $0.id + "|" + ($0.endpoints.first ?? "") }
++                probeInFlight.formUnion(batchKeys)
+                 let results = await withTaskGroup(of: (String, String, String).self) { group in
+                     for device in batch {
+                         group.addTask {
+@@ -238,6 +259,7 @@ final class TransferRepository: ObservableObject {
+                     for await result in group { results.append(result) }
+                     return results
+                 }
++                probeInFlight.subtract(batchKeys)
+                 try Task.checkCancellation()
+                 guard generation == probeGeneration, deviceUpdates == 0 else { return }
+                 for (id, key, result) in results {
+@@ -253,7 +275,8 @@ final class TransferRepository: ObservableObject {
+         nextProbeAt = nextProbeAt.filter { peerKeys.contains($0.key) }
+         for index in devices.indices {
+             let key = devices[index].id + "|" + (devices[index].endpoints.first ?? "")
+-            devices[index].online = reachable[key] == true
++            let discovered = discoveredOnline[devices[index].id] ?? true
++            devices[index].online = discovered && reachable[key] == true
+             devices[index].probeIssue = identityIssues.contains(devices[index].id) ? "identity_mismatch" : probeIssues[devices[index].id]
+         }
+         status = currentStatus
+@@ -559,6 +582,20 @@ final class TransferRepository: ObservableObject {
+         try await snapshot()
+         if let status { discovery?.publish(status) }
+     }
++    private static func isLegacyRandomName(_ name: String) -> Bool {
++        NSPredicate(format: "SELF MATCHES %@", #"^(iPhone|iPad)-[0-9a-f]{4}$"#).evaluate(with: name)
++    }
++    private static func sanitizedDeviceName(_ value: String, fallback: String) -> String {
++        let source = value.isEmpty ? fallback : value
++        var out = ""
++        var bytes = 0
++        for character in source {
++            let charBytes = character.utf8.count
++            if bytes + charBytes > 80 { break }
++            out.append(character); bytes += charBytes
++        }
++        return out.isEmpty ? fallback : out
++    }
+     func updatePreferences(_ updated: ClientPreferences) throws {
+         guard let files else { throw AppFailure(message: "存储未就绪。") }
+         try JSONEncoder().encode(updated).write(to: files.root.appendingPathComponent("preferences.json"), options: .atomic)
+diff --git a/apps/ios/build-device.sh b/apps/ios/build-device.sh
+index 5335762..042af02 100644
+--- a/apps/ios/build-device.sh
++++ b/apps/ios/build-device.sh
+@@ -51,7 +51,7 @@ xcodebuild -project "$OUT/SwiftTransfer.xcodeproj" -scheme "$SCHEME" \
+   -configuration Debug -sdk iphoneos \
+   -destination "id=$UDID" \
+   -derivedDataPath "$DERIVED" \
+-  "${TEAM_ARGS[@]}" build
++  "${TEAM_ARGS[@]+"${TEAM_ARGS[@]}"}" build
+ 
+ APP="$(find "$DERIVED/Build/Products/Debug-iphoneos" -maxdepth 1 -name '*.app' -type d | head -1)"
+ if [[ -z "$APP" ]]; then
+diff --git a/crates/cli/src/main.rs b/crates/cli/src/main.rs
+index 1807164..e5ce064 100644
+--- a/crates/cli/src/main.rs
++++ b/crates/cli/src/main.rs
+@@ -399,6 +399,14 @@ fn absolute(path: &Path) -> Result<String> {
+         })
+ }
+ 
++fn default_downloads_dir() -> Option<PathBuf> {
++    #[cfg(windows)]
++    let home = std::env::var_os("USERPROFILE");
++    #[cfg(not(windows))]
++    let home = std::env::var_os("HOME");
++    home.map(PathBuf::from).map(|dir| dir.join("Downloads"))
++}
++
+ fn load_settings(directory: &Path, name: Option<&str>) -> Result<HostSettings> {
+     match std::fs::read(directory.join("settings.json")) {
+         Ok(bytes) => serde_json::from_slice(&bytes).map_err(Into::into),
+@@ -415,7 +423,7 @@ fn load_settings(directory: &Path, name: Option<&str>) -> Result<HostSettings> {
+             ) },
+             listen_address: "0.0.0.0".into(),
+             listen_port: 0,
+-            default_destination: None,
++            default_destination: default_downloads_dir().map(|dir| dir.to_string_lossy().into_owned()),
+             use_default_destination: true,
+             auto_receive_files: false,
+         }),
+diff --git a/crates/core/src/storage.rs b/crates/core/src/storage.rs
+index 5456ff5..1421785 100644
+--- a/crates/core/src/storage.rs
++++ b/crates/core/src/storage.rs
+@@ -59,12 +59,8 @@ pub fn suffixed_name(name: &str, attempt: u32) -> String {
+     if attempt == 0 {
+         return name.to_owned();
+     }
+-    // Android 的私有预留与公共下载目录使用同一编号，避免同批重名先变成 “ (1)”。
+-    let suffix = if cfg!(any(target_os = "android", target_os = "ios")) {
+-        format!("{attempt:02}")
+-    } else {
+-        format!(" ({attempt})")
+-    };
++    // 重名时按下划线两位数字递增：_01、_02、_03……
++    let suffix = format!("_{attempt:02}");
+     match name.rsplit_once('.') {
+         Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
+             format!("{stem}{suffix}.{extension}")
+diff --git a/crates/host/Cargo.toml b/crates/host/Cargo.toml
+index aa901f2..2c87719 100644
+--- a/crates/host/Cargo.toml
++++ b/crates/host/Cargo.toml
+@@ -12,8 +12,10 @@ serde.workspace = true
+ serde_json.workspace = true
+ tokio.workspace = true
+ mdns-sd.workspace = true
++if-addrs = "0.14"
+ zeroize.workspace = true
+ cap-std.workspace = true
++time = { version = "0.3", features = ["local-offset"] }
+ 
+ [target.'cfg(windows)'.dependencies]
+ windows-sys.workspace = true
+diff --git a/crates/host/src/destination.rs b/crates/host/src/destination.rs
+index d2c1d2c..0d62686 100644
+--- a/crates/host/src/destination.rs
++++ b/crates/host/src/destination.rs
+@@ -92,11 +92,11 @@ impl DestinationAccess for LocalDestinations {
+     fn create_batch(&self, root: &str, task_id: &str) -> Result<String> {
+         validate_id(task_id)?;
+         let root_path = std::fs::canonicalize(root)?;
+-        let root = Dir::open_ambient_dir(&root_path, ambient_authority())?;
+-        let name = format!("received-{}-{task_id}", swifttransfer_core::now_millis()?);
+-        root.create_dir(&name)?;
++        let archive = root_path.join("SwiftTransfer").join(month_folder()?);
++        std::fs::create_dir_all(&archive)?;
++        let archive = std::fs::canonicalize(archive)?;
+         Reference {
+-            root: root_path.join(name),
++            root: archive,
+             components: Vec::new(),
+         }
+         .encode()
+@@ -314,6 +314,12 @@ fn unsafe_reference() -> CoreError {
+     CoreError::new(ErrorCode::UnsafePath, "Invalid destination reference.")
+ }
+ 
++fn month_folder() -> Result<String> {
++    let now = time::OffsetDateTime::now_local()
++        .map_err(|error| CoreError::new(ErrorCode::InvalidState, error.to_string()))?;
++    Ok(format!("{:04}-{:02}", now.year(), now.month() as u8))
++}
++
+ #[cfg(not(target_os = "android"))]
+ fn publish_no_replace(
+     directory: &Dir,
+diff --git a/crates/host/src/discovery.rs b/crates/host/src/discovery.rs
+index d97474c..2886094 100644
+--- a/crates/host/src/discovery.rs
++++ b/crates/host/src/discovery.rs
+@@ -2,7 +2,7 @@
+ // 2026-11-27：桌面服务共享 DNS-SD 发现和发布。
+ use mdns_sd::{DaemonEvent, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
+ use std::collections::HashMap;
+-use std::net::{SocketAddr, SocketAddrV6};
++use std::net::{IpAddr, SocketAddr, SocketAddrV6};
+ use std::sync::{Arc, Mutex};
+ use swifttransfer_core::api::ServiceStatus;
+ use swifttransfer_core::runtime::Engine;
+@@ -115,12 +115,42 @@ impl Discovery {
+             ("platform", std::env::consts::OS),
+             ("version", "1"),
+         ];
+-        let service = ServiceInfo::new(
+-            DISCOVERY_TYPE, &instance, &host, "", status.listen_port, &properties[..],
+-        ).map_err(discovery_error)?.enable_addr_auto();
++        let addresses = Self::lan_ipv4_addresses();
++        let mut service = ServiceInfo::new(
++            DISCOVERY_TYPE, &instance, &host, addresses.as_slice(), status.listen_port, &properties[..],
++        ).map_err(discovery_error)?;
++        if addresses.is_empty() {
++            service = service.enable_addr_auto();
++        }
+         daemon.register(service).map_err(discovery_error)
+     }
+ 
++    /// 枚举物理局域网接口上的 IPv4 地址，排除回环、链路本地与虚拟网桥/隧道接口。
++    fn lan_ipv4_addresses() -> Vec<IpAddr> {
++        let mut addresses = Vec::new();
++        let Ok(interfaces) = if_addrs::get_if_addrs() else { return addresses };
++        for interface in interfaces {
++            if Self::is_virtual_interface(interface.name.as_str()) { continue; }
++            let ip = interface.ip();
++            if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() { continue; }
++            if let IpAddr::V4(v4) = ip {
++                addresses.push(IpAddr::V4(v4));
++            }
++        }
++        addresses.sort();
++        addresses.dedup();
++        addresses
++    }
++
++    fn is_virtual_interface(name: &str) -> bool {
++        const PREFIXES: [&str; 16] = [
++            "utun", "bridge", "vmenet", "vmnet", "awdl", "llw", "anpi", "ap1",
++            "nan", "stf", "gif", "lo", "tun", "tap", "veth", "virbr",
++        ];
++        let lower = name.to_lowercase();
++        PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
++    }
++
+     pub fn update_name(&self, status: &ServiceStatus) -> Result<()> {
+         Self::publish(&self.daemon, status)
+     }
+-- 
+2.54.0 (Apple Git-157)
+

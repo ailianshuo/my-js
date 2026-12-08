@@ -1,0 +1,107 @@
+From 8dfee498d7be83957819eb02a69717176b1cb56e Mon Sep 17 00:00:00 2001
+From: Jackson <gzwjq@foxmail.com>
+Date: Thu, 3 Dec 2026 22:28:52 +0800
+Subject: [PATCH] =?UTF-8?q?=E4=BF=AE=E5=A4=8D=20Windows=20=E6=9C=AC?=
+ =?UTF-8?q?=E5=9C=B0=20CLI=20=E6=9E=84=E5=BB=BA=E7=9A=84=20MSVC=20?=
+ =?UTF-8?q?=E5=B7=A5=E5=85=B7=E9=93=BE=E5=AE=9A=E4=BD=8D=EF=BC=8C=E5=88=B7?=
+ =?UTF-8?q?=E6=96=B0=E6=A1=8C=E9=9D=A2=E7=AB=AF=E9=94=81=E5=AE=9A=E6=96=87?=
+ =?UTF-8?q?=E4=BB=B6?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ apps/desktop/pubspec.lock | 10 +---------
+ builder/build.py          | 29 ++++++++++++++++++++++++-----
+ 2 files changed, 25 insertions(+), 14 deletions(-)
+
+diff --git a/apps/desktop/pubspec.lock b/apps/desktop/pubspec.lock
+index 25fcdae..1d581ab 100644
+--- a/apps/desktop/pubspec.lock
++++ b/apps/desktop/pubspec.lock
+@@ -67,14 +67,6 @@ packages:
+     description: flutter
+     source: sdk
+     version: "0.0.0"
+-  listen:
+-    dependency: transitive
+-    description:
+-      name: listen
+-      sha256: "47501a08016a43fcad79252439d723f50f14f88fa7bfd8a177e0a417e5c9e1f2"
+-      url: "https://pub.dev"
+-    source: hosted
+-    version: "1.0.1"
+   material_color_utilities:
+     dependency: transitive
+     description:
+@@ -153,5 +145,5 @@ packages:
+     source: hosted
+     version: "6.6.1"
+ sdks:
+-  dart: ">=3.13.0-0 <4.0.0"
++  dart: ">=3.11.0-0 <4.0.0"
+   flutter: ">=3.7.0"
+diff --git a/builder/build.py b/builder/build.py
+index b2339ae..93cb579 100644
+--- a/builder/build.py
++++ b/builder/build.py
+@@ -2,6 +2,7 @@
+ # 2026-11-28：将 Windows Android 构建入口迁移到 Python，并保留原构建流程。
+ 
+ import argparse
++import ctypes
+ from datetime import datetime
+ import hashlib
+ import json
+@@ -12,6 +13,15 @@ import subprocess
+ import sys
+ 
+ 
++def short_windows_path(path: Path) -> Path:
++    """Resolve an 8.3 short path so the cmd command needs no embedded quotes."""
++    if os.name != "nt":
++        return path
++    buffer = ctypes.create_unicode_buffer(1024)
++    length = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 1024)
++    return Path(buffer.value) if length else path
++
++
+ ROOT = Path(__file__).resolve().parent.parent
+ SCRIPT_DIR = Path(__file__).resolve().parent
+ APP = ROOT / "apps" / "android"
+@@ -141,9 +151,18 @@ def resolve_directory(explicit, candidates, required_file, label):
+ def enable_msvc(environment):
+     if shutil.which("cl.exe", path=environment.get("PATH")):
+         return
+-    program_files = environment.get("ProgramFiles(x86)")
+-    vswhere = Path(program_files or "") / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+-    if not vswhere.is_file():
++    program_files = (
++        environment.get("ProgramFiles(x86)")
++        or environment.get("ProgramW6432")
++        or environment.get("ProgramFiles")
++    )
++    installer_candidates = [
++        Path(program_files or "") / "Microsoft Visual Studio" / "Installer" / "vswhere.exe",
++        Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"),
++        Path(r"C:\Program Files\Microsoft Visual Studio\Installer\vswhere.exe"),
++    ]
++    vswhere = next((candidate for candidate in installer_candidates if candidate.is_file()), None)
++    if vswhere is None:
+         raise BuildError("MSVC C++ build tools are required for host Rust/bindgen.")
+     code, installation = invoke(
+         vswhere,
+@@ -155,8 +174,8 @@ def enable_msvc(environment):
+     installation = installation.strip()
+     if code or not installation:
+         raise BuildError("No Visual Studio C++ toolchain was found.")
+-    devcmd = Path(installation) / "Common7" / "Tools" / "VsDevCmd.bat"
+-    command = f'call "{devcmd}" -arch=x64 -host_arch=x64 >nul && set'
++    devcmd = short_windows_path(Path(installation) / "Common7" / "Tools" / "VsDevCmd.bat")
++    command = f'call {devcmd} -arch=x64 -host_arch=x64 >nul && set'
+     code, variables = invoke(
+         environment.get("ComSpec", "cmd.exe"),
+         ["/d", "/s", "/c", command],
+-- 
+2.54.0 (Apple Git-157)
+
